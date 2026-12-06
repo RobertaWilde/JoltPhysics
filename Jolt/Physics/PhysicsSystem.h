@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <Jolt/Physics/AdaptiveSubstep.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
@@ -110,6 +111,13 @@ public:
 	/// Control the main constants of the physics simulation
 	void						SetPhysicsSettings(const PhysicsSettings &inSettings)		{ mPhysicsSettings = inSettings; }
 	const PhysicsSettings &		GetPhysicsSettings() const									{ return mPhysicsSettings; }
+
+	/// Adaptive per-frame substep decision. The manager runs its body -> velocity -> estimated
+	/// penetration -> substep count scan at the start of every Update(), before the solve jobs are
+	/// built. Use it to configure the velocity/penetration thresholds and the substep cap and to
+	/// inspect the per-frame trigger records.
+	AdaptiveSubstepManager &	GetAdaptiveSubstepManager()									{ return mAdaptiveSubstep; }
+	const AdaptiveSubstepManager &	GetAdaptiveSubstepManager() const						{ return mAdaptiveSubstep; }
 
 	/// Access to the body interface. This interface allows to to create / remove bodies and to change their properties.
 	const BodyInterface &		GetBodyInterface() const									{ return mBodyInterfaceLocking; }
@@ -220,6 +228,10 @@ public:
 
 	/// Gets the current amount of active bodies that are in the body manager
 	uint32						GetNumActiveBodies(EBodyType inType) const					{ return mBodyManager.GetNumActiveBodies(inType); }
+
+	/// Access to the body manager (used by the adaptive substep decision and advanced tools)
+	BodyManager &				GetBodyManager()											{ return mBodyManager; }
+	const BodyManager &			GetBodyManager() const										{ return mBodyManager; }
 
 	/// Get the maximum amount of bodies that this physics system supports
 	uint						GetMaxBodies() const										{ return mBodyManager.GetMaxBodies(); }
@@ -368,6 +380,9 @@ private:
 
 	/// Simulation settings
 	PhysicsSettings				mPhysicsSettings;
+
+	/// Adaptive substep criteria, cap and per-frame trigger records (run before every solve)
+	AdaptiveSubstepManager		mAdaptiveSubstep;
 
 	/// The contact manager resolves all contacts during a simulation step
 	ContactConstraintManager	mContactManager;

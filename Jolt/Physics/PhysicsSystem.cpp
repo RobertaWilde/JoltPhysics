@@ -211,6 +211,23 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	mBodyManager.ResetSimulationStats();
 #endif
 
+	// Lock everything the solve and the adaptive decision touch. The adaptive scan reads the active
+	// body list and body velocities, and its result determines the number of collision steps for
+	// this frame, so it runs before the update context allocates its step array. Note that
+	// PhysicsUpdateContext::mSteps is allocated through the temporary allocator and must remain the
+	// first temporary allocation: the stack style allocator requires frees in reverse order and the
+	// step array is released by the context destructor after the body pairs / contact buffers.
+	mStepListenersMutex.lock();
+	mBodyManager.LockAllBodies();
+	mBroadPhase->LockModifications();
+	mConstraintManager.LockAllConstraints();
+
+	// Adaptive substep decision, executed once per frame before any solve job is built or run:
+	// scans the active rigid bodies and builds the body -> velocity -> estimated penetration ->
+	// substep count records. The returned count is max(caller steps, capped adaptive recommendation).
+	const int collision_steps = mAdaptiveSubstep.Evaluate(mBodyManager, inDeltaTime, inCollisionSteps);
+	JPH_ASSERT(collision_steps > 0);
+
 	// Calculate ratio between current and previous frame delta time to scale initial constraint forces.
 	// Note that scaling of the impulses works perfectly for a system in equilibrium. When a body is falling on another body, it will receive
 	// a large impulse to stop the body. In the next step, a much smaller impulse needs to be applied to counter gravity.
@@ -219,7 +236,7 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	// cannot correct it anymore. We therefore clamp the ratio to ensure that the solver can still correct the excess velocity.
 	// Note that this will make a stack in equilibrium less stable when there are large delta time differences between steps.
 	// See: https://github.com/jrouwe/JoltPhysics/discussions/2129#discussioncomment-18525044
-	float step_delta_time = inDeltaTime / inCollisionSteps;
+	float step_delta_time = inDeltaTime / collision_steps;
 	float warm_start_impulse_ratio = mPreviousStepDeltaTime > 0.0f? min(step_delta_time / mPreviousStepDeltaTime, 4.0f) : 0.0f;
 	mPreviousStepDeltaTime = step_delta_time;
 
@@ -232,19 +249,13 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	context.mIslandBuilder = &mIslandBuilder;
 	context.mStepDeltaTime = step_delta_time;
 	context.mWarmStartImpulseRatio = warm_start_impulse_ratio;
-	context.mSteps.resize(inCollisionSteps);
+
+	// Allocate the per-step data. This is the first allocation from the temporary allocator.
+	context.mSteps.resize(collision_steps);
 
 	// Allocate space for body pairs
 	JPH_ASSERT(context.mBodyPairs == nullptr);
 	context.mBodyPairs = static_cast<BodyPair *>(inTempAllocator->Allocate(sizeof(BodyPair) * mPhysicsSettings.mMaxInFlightBodyPairs));
-
-	// Lock all bodies for write so that we can freely touch them
-	mStepListenersMutex.lock();
-	mBodyManager.LockAllBodies();
-	mBroadPhase->LockModifications();
-
-	// Lock all constraints, this needs to happen before we query the number of constraints below
-	mConstraintManager.LockAllConstraints();
 
 	// Get max number of concurrent jobs
 	int max_concurrency = context.GetMaxConcurrency();
@@ -275,11 +286,11 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	{
 		JPH_PROFILE("Build Jobs");
 
-		// Iterate over collision steps
-		for (int step_idx = 0; step_idx < inCollisionSteps; ++step_idx)
+		// Iterate over collision steps (adaptive decision may have increased the count)
+		for (int step_idx = 0; step_idx < collision_steps; ++step_idx)
 		{
 			bool is_first_step = step_idx == 0;
-			bool is_last_step = step_idx == inCollisionSteps - 1;
+			bool is_last_step = step_idx == collision_steps - 1;
 
 			PhysicsUpdateContext::Step &step = context.mSteps[step_idx];
 			step.mContext = &context;
