@@ -10,6 +10,10 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include "Layers.h"
 
+JPH_SUPPRESS_WARNINGS_STD_BEGIN
+#include <chrono>
+JPH_SUPPRESS_WARNINGS_STD_END
+
 TEST_SUITE("WheeledVehicleTests")
 {
 	enum
@@ -34,6 +38,13 @@ TEST_SUITE("WheeledVehicleTests")
 		float		mWheelOffsetVertical = 0.18f;
 		float		mSuspensionMinLength = 0.3f;
 		float		mSuspensionMaxLength = 0.5f;
+		float		mSuspensionFrequency = 1.5f;
+		float		mSuspensionDampingRatio = 0.5f;
+		float		mSuspensionDampingLimitFactor = 2.0f;
+		float		mSuspensionMaxContactTorqueImpulse = 500.0f;
+		float		mSelfExcitationVelocityThreshold = 0.1f;
+		float		mSelfExcitationAmplitudeThreshold = 0.01f;
+		uint32		mSelfExcitationReversals = 3;
 		float		mMaxSteeringAngle = DegreesToRadians(30);
 		bool		mFourWheelDrive = false;
 		float		mFrontBackLimitedSlipRatio = 1.4f;
@@ -88,6 +99,13 @@ TEST_SUITE("WheeledVehicleTests")
 			w->mWidth = inSettings.mWheelWidth;
 			w->mSuspensionMinLength = inSettings.mSuspensionMinLength;
 			w->mSuspensionMaxLength = inSettings.mSuspensionMaxLength;
+			w->mSuspensionSpring.mFrequency = inSettings.mSuspensionFrequency;
+			w->mSuspensionSpring.mDamping = inSettings.mSuspensionDampingRatio;
+			w->mSuspensionDampingLimitFactor = inSettings.mSuspensionDampingLimitFactor;
+			w->mSuspensionMaxContactTorqueImpulse = inSettings.mSuspensionMaxContactTorqueImpulse;
+			w->mSuspensionSelfExcitationVelocityThreshold = inSettings.mSelfExcitationVelocityThreshold;
+			w->mSuspensionSelfExcitationAmplitudeThreshold = inSettings.mSelfExcitationAmplitudeThreshold;
+			w->mSuspensionSelfExcitationReversals = inSettings.mSelfExcitationReversals;
 		}
 
 		WheeledVehicleControllerSettings *controller = new WheeledVehicleControllerSettings;
@@ -343,5 +361,256 @@ TEST_SUITE("WheeledVehicleTests")
 			else
 				CHECK_APPROX_EQUAL(body->GetPosition().GetZ(), 0, 0.06_r);
 		}
+	}
+
+	TEST_CASE("TestSuspensionStabilityStateRecord")
+	{
+		PhysicsTestContext c;
+		c.CreateFloor();
+
+		VehicleSettings settings;
+		settings.mPosition = RVec3(0, 0.8f, 0);
+		VehicleConstraint *constraint = AddVehicle(c, settings);
+
+		c.Simulate(1.0f);
+		for (const Wheel *w : constraint->GetWheels())
+		{
+			const WheelSuspensionState &state = w->GetSuspensionState();
+			CHECK(state.mHasContact);
+			CHECK(state.mSuspensionLength >= settings.mSuspensionMinLength - 1.0e-3f);
+			CHECK(state.mSuspensionLength <= settings.mSuspensionMaxLength + 1.0e-3f);
+			CHECK_APPROX_EQUAL(state.mSuspensionLength, w->GetSuspensionLength());
+			CHECK(state.mSuspensionForce > 0.0f);
+			CHECK(state.mDamping > 0.0f);
+			CHECK(state.mDamping <= state.mDampingLimit + 1.0e-3f);
+			CHECK(!state.mSelfExcited);
+		}
+
+		// The record must follow the simulation state every step
+		c.SimulateSingleStep();
+		for (const Wheel *w : constraint->GetWheels())
+			CHECK_APPROX_EQUAL(w->GetSuspensionState().mSuspensionLength, w->GetSuspensionLength());
+	}
+
+	TEST_CASE("TestSuspensionDampingLimit")
+	{
+		PhysicsTestContext c;
+		c.CreateFloor();
+
+		VehicleSettings settings;
+		settings.mPosition = RVec3(0, 0.8f, 0);
+		settings.mSuspensionDampingLimitFactor = 0.01f;
+		VehicleConstraint *constraint = AddVehicle(c, settings);
+
+		c.Simulate(0.2f);
+		for (const Wheel *w : constraint->GetWheels())
+		{
+			const WheelSuspensionState &state = w->GetSuspensionState();
+			CHECK(state.mDamping > 0.0f);
+			CHECK(state.mDampingLimit > 0.0f);
+			CHECK(state.mDamping <= state.mDampingLimit + 1.0e-3f);
+			CHECK_APPROX_EQUAL(state.mDamping, state.mDampingLimit, 1.0e-2f);
+		}
+	}
+
+	TEST_CASE("TestSuspensionContactTorqueLimit")
+	{
+		PhysicsTestContext c;
+		c.CreateFloor();
+
+		VehicleSettings settings;
+		settings.mPosition = RVec3(0, 0.8f, 0);
+		settings.mSuspensionMaxContactTorqueImpulse = 0.02f;
+		VehicleConstraint *constraint = AddVehicle(c, settings);
+
+		c.SimulateSingleStep();
+		for (const Wheel *w : constraint->GetWheels())
+		{
+			CHECK(w->GetMaxSuspensionContactImpulse() < 1.0f);
+			CHECK(w->GetSuspensionLambda() <= w->GetMaxSuspensionContactImpulse() + 1.0e-4f);
+		}
+	}
+
+	TEST_CASE("TestSuspensionAirborneAndBottomedOut")
+	{
+		// Wheel is in the air
+		{
+			PhysicsTestContext c;
+			c.CreateFloor();
+
+			VehicleSettings settings;
+			settings.mPosition = RVec3(0, 5, 0);
+			VehicleConstraint *constraint = AddVehicle(c, settings);
+
+			c.SimulateSingleStep();
+			for (const Wheel *w : constraint->GetWheels())
+			{
+				const WheelSuspensionState &state = w->GetSuspensionState();
+				CHECK(!state.mHasContact);
+				CHECK_APPROX_EQUAL(state.mSuspensionLength, settings.mSuspensionMaxLength);
+				CHECK_APPROX_EQUAL(state.mSuspensionForce, 0.0f);
+				CHECK_APPROX_EQUAL(state.mDamping, 0.0f);
+				CHECK(!state.mSelfExcited);
+				CHECK(state.mSelfExcitationCount == 0);
+			}
+		}
+
+		// Suspension is pressed against the hard stop
+		{
+			PhysicsTestContext c;
+			c.CreateFloor();
+
+			VehicleSettings settings;
+			settings.mPosition = RVec3(0, 0.4f, 0);
+			VehicleConstraint *constraint = AddVehicle(c, settings);
+
+			c.SimulateSingleStep();
+			bool found_bottomed_out = false;
+			for (const Wheel *w : constraint->GetWheels())
+			{
+				const WheelSuspensionState &state = w->GetSuspensionState();
+				if (state.mHasContact && state.mSuspensionLength <= settings.mSuspensionMinLength)
+				{
+					found_bottomed_out = true;
+					CHECK(state.mAtMinLength);
+					CHECK(w->HasHitHardPoint());
+					CHECK(!state.mSelfExcited);
+				}
+			}
+			CHECK(found_bottomed_out);
+		}
+	}
+
+	TEST_CASE("TestSuspensionAbruptSlopeChange")
+	{
+		PhysicsTestContext c;
+
+		// Large static box that we can rotate to change the slope in one step
+		Body &floor = c.CreateBox(RVec3(0, -1, 0), Quat::sIdentity(), EMotionType::Static, EMotionQuality::Discrete, Layers::NON_MOVING, Vec3(50, 1, 50));
+
+		VehicleSettings settings;
+		settings.mPosition = RVec3(0, 0.8f, 0);
+		VehicleConstraint *constraint = AddVehicle(c, settings);
+
+		c.Simulate(1.0f);
+		for (const Wheel *w : constraint->GetWheels())
+			CHECK(!w->GetSuspensionState().mSelfExcited);
+
+		// Change the slope from 0 to 15 degrees in a single step
+		c.GetBodyInterface().SetRotation(floor.GetID(), Quat::sRotation(Vec3::sAxisZ(), DegreesToRadians(15.0f)), EActivation::Activate);
+		c.SimulateSingleStep();
+		for (const Wheel *w : constraint->GetWheels())
+			CHECK(!w->GetSuspensionState().mSelfExcited);
+
+		// A single transient must not be reported as a sustained self-excited oscillation
+		c.Simulate(1.0f);
+		for (const Wheel *w : constraint->GetWheels())
+			CHECK(!w->GetSuspensionState().mSelfExcited);
+	}
+
+	TEST_CASE("TestSuspensionStationaryMicroJitter")
+	{
+		PhysicsTestContext c;
+		c.CreateFloor();
+
+		VehicleSettings settings;
+		settings.mPosition = RVec3(0, 0.8f, 0);
+		VehicleConstraint *constraint = AddVehicle(c, settings);
+
+		// Let the vehicle come to rest
+		c.Simulate(5.0f);
+
+		float min_length = FLT_MAX, max_length = -FLT_MAX;
+		for (int step = 0; step < 60; ++step)
+		{
+			c.SimulateSingleStep();
+			for (const Wheel *w : constraint->GetWheels())
+			{
+				const WheelSuspensionState &state = w->GetSuspensionState();
+				CHECK(!state.mSelfExcited);
+				min_length = min(min_length, state.mSuspensionLength);
+				max_length = max(max_length, state.mSuspensionLength);
+			}
+		}
+
+		// Tiny numerical movement is below the detection amplitude
+		CHECK(max_length - min_length < settings.mSelfExcitationAmplitudeThreshold);
+	}
+
+	TEST_CASE("TestSuspensionOscillationDetection")
+	{
+		PhysicsTestContext c;
+
+		Body &platform = c.CreateBox(RVec3(0, -0.98f, 0), Quat::sIdentity(), EMotionType::Kinematic, EMotionQuality::Discrete, Layers::NON_MOVING, Vec3(10, 1, 10), EActivation::Activate);
+
+		VehicleSettings settings;
+		settings.mPosition = RVec3(0, 0.8f, 0);
+		VehicleConstraint *constraint = AddVehicle(c, settings);
+
+		c.Simulate(1.0f);
+
+		// Drive the platform up and down to force a sustained suspension oscillation
+		const float amplitude = 0.04f;
+		const float frequency = 2.0f;
+		const int num_steps = int(2.0f / c.GetDeltaTime());
+		bool detected = false;
+		for (int step = 0; step < num_steps; ++step)
+		{
+			float time = step * c.GetDeltaTime();
+			RVec3 position(0, -0.98f + amplitude * sin(2.0f * JPH_PI * frequency * time), 0);
+			c.GetBodyInterface().MoveKinematic(platform.GetID(), position, Quat::sIdentity(), c.GetDeltaTime());
+			c.SimulateSingleStep();
+			for (const Wheel *w : constraint->GetWheels())
+				detected |= w->GetSuspensionState().mSelfExcited;
+		}
+		CHECK(detected);
+
+		// Stop exciting the platform and verify that the detector clears again
+		c.GetBodyInterface().MoveKinematic(platform.GetID(), RVec3(0, -0.98f, 0), Quat::sIdentity(), c.GetDeltaTime());
+		c.Simulate(2.0f);
+		for (const Wheel *w : constraint->GetWheels())
+			CHECK(!w->GetSuspensionState().mSelfExcited);
+	}
+
+	TEST_CASE("TestSuspensionPerformance100Vehicles")
+	{
+		PhysicsTestContext c(1.0f / 60.0f, 1, 0, 1024, 4096, 1024);
+		c.CreateFloor();
+
+		Array<VehicleConstraint *> constraints;
+		const int cNumVehicles = 100;
+		const int cGridSize = 10;
+		const float cSpacing = 6.0f;
+		constraints.reserve(cNumVehicles);
+		for (int i = 0; i < cNumVehicles; ++i)
+		{
+			VehicleSettings settings;
+			settings.mPosition = RVec3(float(i % cGridSize) * cSpacing - 0.5f * (cGridSize - 1) * cSpacing, 0.8f, float(i / cGridSize) * cSpacing - 0.5f * (cGridSize - 1) * cSpacing);
+			constraints.push_back(AddVehicle(c, settings));
+		}
+
+		// Settle the vehicles
+		c.Simulate(0.5f);
+
+		// Wake up all vehicles so that we measure the full suspension solve
+		for (VehicleConstraint *constraint : constraints)
+			c.GetBodyInterface().ActivateBody(constraint->GetVehicleBody()->GetID());
+
+		// Warm up
+		for (int step = 0; step < 3; ++step)
+			c.SimulateSingleStep();
+
+		const int cNumTimedSteps = 7;
+		auto start = std::chrono::high_resolution_clock::now();
+		for (int step = 0; step < cNumTimedSteps; ++step)
+			c.SimulateSingleStep();
+		auto end = std::chrono::high_resolution_clock::now();
+		double ms_per_step = std::chrono::duration<double, std::milli>(end - start).count() / cNumTimedSteps;
+
+#ifndef JPH_DEBUG
+		CHECK(ms_per_step < 2.0);
+#else
+		(void)ms_per_step;
+#endif
 	}
 }

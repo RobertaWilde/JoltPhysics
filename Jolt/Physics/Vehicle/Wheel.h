@@ -14,6 +14,22 @@ JPH_NAMESPACE_BEGIN
 
 class VehicleConstraint;
 
+/// Per-step record of the suspension stability state of a wheel.
+/// This is updated once every simulation step by VehicleConstraint.
+struct WheelSuspensionState
+{
+	float					mSuspensionLength = 0.0f;					///< Current suspension length (m)
+	float					mSuspensionVelocity = 0.0f;					///< Compression velocity (m/s), positive when the suspension is compressing
+	float					mSuspensionForce = 0.0f;					///< Total suspension force (N) along -contact normal (positive pushes the vehicle up)
+	float					mDamping = 0.0f;							///< Effective damping coefficient (N s/m) after applying the step length stability limit
+	float					mDampingLimit = 0.0f;						///< Maximum allowed damping coefficient (N s/m) for the current step
+	float					mDampingForce = 0.0f;						///< Damping force (N), positive in the compression direction (a negative value pushes the wheel away from the ground)
+	bool					mHasContact = false;						///< True if the wheel had contact with the ground this step
+	bool					mAtMinLength = false;						///< True if the suspension is fully compressed (hard limit active)
+	bool					mSelfExcited = false;						///< True if a self-excited oscillation was detected
+	uint32					mSelfExcitationCount = 0;					///< Number of consecutive oscillation reversals
+};
+
 /// Base class for wheel settings, each VehicleController can implement a derived class of this
 class JPH_EXPORT WheelSettings : public SerializableObject, public RefTarget<WheelSettings>
 {
@@ -36,6 +52,11 @@ public:
 	float					mSuspensionMaxLength = 0.5f;				///< How long the suspension is in max droop position relative to the attachment point (m)
 	float					mSuspensionPreloadLength = 0.0f;			///< The natural length (m) of the suspension spring is defined as mSuspensionMaxLength + mSuspensionPreloadLength. Can be used to preload the suspension as the spring is compressed by mSuspensionPreloadLength when the suspension is in max droop position. Note that this means when the vehicle touches the ground there is a discontinuity so it will also make the vehicle more bouncy as we're updating with discrete time steps.
 	SpringSettings			mSuspensionSpring { ESpringMode::FrequencyAndDamping, 1.5f, 0.5f }; ///< Settings for the suspension spring
+	float					mSuspensionDampingLimitFactor = 2.0f;		///< Limits the suspension damping coefficient to mSuspensionDampingLimitFactor * effective mass / delta time to keep the discrete spring integration stable. Set to <= 0 to disable.
+	float					mSuspensionMaxContactTorqueImpulse = 500.0f; ///< Maximum angular impulse (N m s) that the suspension may apply around the vehicle center of mass at the contact point. Set to <= 0 to disable.
+	float					mSuspensionSelfExcitationVelocityThreshold = 0.1f; ///< Minimum suspension compression speed (m/s) that contributes to self-excitation detection
+	float					mSuspensionSelfExcitationAmplitudeThreshold = 0.01f; ///< Minimum oscillation amplitude (m) that contributes to self-excitation detection
+	uint32					mSuspensionSelfExcitationReversals = 3;		///< Number of consecutive compression velocity reversals before the wheel is considered self-excited
 	float					mRadius = 0.3f;								///< Radius of the wheel (m)
 	float					mWidth = 0.1f;								///< Width of the wheel (m)
 	bool					mEnableSuspensionForcePoint = false;		///< Enables mSuspensionForcePoint, if disabled, the forces are applied at the collision contact point. This leads to a more accurate simulation when interacting with dynamic objects but makes the vehicle less stable. When setting this to true, all forces will be applied to a fixed point on the vehicle body.
@@ -105,6 +126,21 @@ public:
 	/// Get the total impulse (N s) that was applied by the suspension
 	float					GetSuspensionLambda() const					{ return mSuspensionPart.GetTotalLambda() + mSuspensionMaxUpPart.GetTotalLambda(); }
 
+	/// Get the per-step suspension stability record for this wheel. This is updated once every simulation step.
+	const WheelSuspensionState &GetSuspensionState() const				{ return mSuspensionState; }
+
+	/// Returns true if the suspension of this wheel is currently oscillating in a self-excited way
+	bool					IsSelfExcited() const						{ return mSuspensionState.mSelfExcited; }
+
+	/// Get the current suspension force (N) along -contact normal (positive pushes the vehicle up)
+	float					GetSuspensionForce() const					{ return mSuspensionState.mSuspensionForce; }
+
+	/// Get the current effective suspension damping coefficient (N s/m) after applying the step length stability limit
+	float					GetSuspensionDamping() const				{ return mSuspensionState.mDamping; }
+
+	/// Get the maximum suspension impulse (N s) for the current step based on the contact point torque limit
+	float					GetMaxSuspensionContactImpulse() const		{ return mMaxSuspensionContactImpulse; }
+
 	/// Get total impulse (N s) applied along the forward direction of the wheel
 	float					GetLongitudinalLambda() const				{ return mLongitudinalPart.GetTotalLambda(); }
 
@@ -119,6 +155,9 @@ public:
 
 protected:
 	friend class VehicleConstraint;
+
+	/// Update the per-step suspension stability record and detect self-excited oscillations
+	void					UpdateSuspensionState(float inDeltaTime, bool inAtMinLength);
 
 	RefConst<WheelSettings>	mSettings;									///< Configuration settings for this wheel
 	BodyID					mContactBodyID;								///< ID of body for ground
@@ -136,6 +175,16 @@ protected:
 	float					mSteerAngle = 0.0f;							///< Rotation around the suspension direction, positive is to the left
 	float					mAngularVelocity = 0.0f;					///< Rotation speed of wheel, positive when the wheels cause the vehicle to move forwards (rad/s)
 	float					mAngle = 0.0f;								///< Current rotation of the wheel (rad, [0, 2 pi])
+
+	WheelSuspensionState	mSuspensionState;							///< Per-step stability record
+	float					mPreviousSuspensionLength;					///< Suspension length at the previous step
+	float					mPreviousSuspensionVelocity = 0.0f;			///< Compression velocity at the previous step
+	float					mOscillationMinLength;						///< Minimum suspension length since the last velocity reversal
+	float					mOscillationMaxLength;						///< Maximum suspension length since the last velocity reversal
+	float					mSuspensionDamping = 0.0f;					///< Damping coefficient used in the last solve (N s/m)
+	float					mSuspensionDampingLimit = 0.0f;				///< Damping coefficient limit for the last solve (N s/m)
+	float					mMaxSuspensionContactImpulse = FLT_MAX;		///< Maximum suspension impulse based on the contact point torque limit (N s)
+	uint32					mSuspensionSlowSteps = 0;					///< Number of consecutive steps with a compression velocity below the detection threshold
 
 	AxisConstraintPart		mSuspensionPart;							///< Controls movement up/down along the contact normal
 	AxisConstraintPart		mSuspensionMaxUpPart;						///< Adds a hard limit when reaching the minimal suspension length

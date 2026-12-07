@@ -321,6 +321,10 @@ void VehicleConstraint::OnStep(const PhysicsStepListenerContext &inContext)
 			mBody->ResetSleepTimer();
 	}
 
+	// Update the per-step suspension stability record and self-excitation detector
+	for (Wheel *w : mWheels)
+		w->UpdateSuspensionState(inContext.mDeltaTime, w->mContactBody != nullptr && w->mSuspensionLength <= w->mSettings->mSuspensionMinLength);
+
 	// Increment step counter
 	++mCurrentStep;
 }
@@ -436,20 +440,32 @@ void VehicleConstraint::SetupVelocityConstraint(float inDeltaTime)
 			Vec3 r1_plus_u, r2;
 			CalculateSuspensionForcePoint(*w, r1_plus_u, r2);
 
+			// Calculate the maximum suspension impulse from the contact point torque limit
+			if (settings->mSuspensionMaxContactTorqueImpulse > 0.0f)
+			{
+				float torque_arm = r1_plus_u.Cross(neg_contact_normal).Length();
+				if (w->mContactBody->IsDynamic())
+					torque_arm = max(torque_arm, r2.Cross(neg_contact_normal).Length());
+				w->mMaxSuspensionContactImpulse = torque_arm > 1.0e-6f? settings->mSuspensionMaxContactTorqueImpulse / torque_arm : FLT_MAX;
+			}
+			else
+				w->mMaxSuspensionContactImpulse = FLT_MAX;
+
 			// Suspension spring
 			if (settings->mSuspensionMaxLength > settings->mSuspensionMinLength)
 			{
+				// Calculate effective mass based on vehicle configuration (the stiffness of the spring should not be affected by the dynamics of the vehicle): K = 1 / (J M^-1 J^T)
+				// Note that if no suspension force point is supplied we don't know where the force is applied so we assume it is applied at average suspension length
+				Vec3 force_point = settings->mEnableSuspensionForcePoint? settings->mSuspensionForcePoint : settings->mPosition + 0.5f * (settings->mSuspensionMinLength + settings->mSuspensionMaxLength) * settings->mSuspensionDirection;
+				Vec3 force_point_x_neg_up = force_point.Cross(-mUp);
+				const MotionProperties *mp = mBody->GetMotionProperties();
+				float inv_effective_mass = mp->GetInverseMass() + force_point_x_neg_up.Dot(mp->GetLocalSpaceInverseInertia().Multiply3x3(force_point_x_neg_up));
+				float effective_mass = inv_effective_mass > FLT_MIN? 1.0f / inv_effective_mass : 0.0f;
+
 				float stiffness, damping;
 				ESpringMode mode = settings->mSuspensionSpring.mMode;
 				if (mode == ESpringMode::FrequencyAndDamping || mode == ESpringMode::MassNormalizedStiffnessAndDamping)
 				{
-					// Calculate effective mass based on vehicle configuration (the stiffness of the spring should not be affected by the dynamics of the vehicle): K = 1 / (J M^-1 J^T)
-					// Note that if no suspension force point is supplied we don't know where the force is applied so we assume it is applied at average suspension length
-					Vec3 force_point = settings->mEnableSuspensionForcePoint? settings->mSuspensionForcePoint : settings->mPosition + 0.5f * (settings->mSuspensionMinLength + settings->mSuspensionMaxLength) * settings->mSuspensionDirection;
-					Vec3 force_point_x_neg_up = force_point.Cross(-mUp);
-					const MotionProperties *mp = mBody->GetMotionProperties();
-					float effective_mass = 1.0f / (mp->GetInverseMass() + force_point_x_neg_up.Dot(mp->GetLocalSpaceInverseInertia().Multiply3x3(force_point_x_neg_up)));
-
 					if (mode == ESpringMode::FrequencyAndDamping)
 					{
 						// Convert frequency and damping to stiffness and damping
@@ -502,13 +518,30 @@ void VehicleConstraint::SetupVelocityConstraint(float inDeltaTime)
 				stiffness /= cos_angle;
 				damping /= cos_angle;
 
+				// Limit the damping coefficient based on the step length. Explicit spring damping becomes unstable when
+				// c * dt is much larger than the effective mass, which manifests itself as self-excited wheel oscillation.
+				if (settings->mSuspensionDampingLimitFactor > 0.0f && inDeltaTime > 0.0f && effective_mass > 0.0f)
+					damping = min(damping, settings->mSuspensionDampingLimitFactor * effective_mass / inDeltaTime);
+				w->mSuspensionDamping = damping;
+				w->mSuspensionDampingLimit = settings->mSuspensionDampingLimitFactor > 0.0f && inDeltaTime > 0.0f && effective_mass > 0.0f? settings->mSuspensionDampingLimitFactor * effective_mass / inDeltaTime : FLT_MAX;
+				w->mSuspensionState.mDamping = w->mSuspensionDamping;
+				w->mSuspensionState.mDampingLimit = w->mSuspensionDampingLimit;
+				w->mSuspensionState.mDampingForce = -w->mSuspensionDamping * w->mSuspensionState.mSuspensionVelocity;
+
 				// Get the value of the constraint equation
 				float c = w->mSuspensionLength - settings->mSuspensionMaxLength - settings->mSuspensionPreloadLength;
 
 				w->mSuspensionPart.CalculateConstraintPropertiesWithStiffnessAndDamping(inDeltaTime, *mBody, r1_plus_u, *w->mContactBody, r2, neg_contact_normal, w->mAntiRollBarImpulse, c, stiffness, damping);
 			}
 			else
+			{
 				w->mSuspensionPart.Deactivate();
+				w->mSuspensionDamping = 0.0f;
+				w->mSuspensionDampingLimit = 0.0f;
+				w->mSuspensionState.mDamping = 0.0f;
+				w->mSuspensionState.mDampingLimit = 0.0f;
+				w->mSuspensionState.mDampingForce = 0.0f;
+			}
 
 			// Check if we reached the 'max up' position and if so add a hard velocity constraint that stops any further movement in the normal direction
 			if (w->mSuspensionLength < settings->mSuspensionMinLength)
@@ -527,6 +560,12 @@ void VehicleConstraint::SetupVelocityConstraint(float inDeltaTime)
 			w->mSuspensionMaxUpPart.Deactivate();
 			w->mLongitudinalPart.Deactivate();
 			w->mLateralPart.Deactivate();
+			w->mSuspensionDamping = 0.0f;
+			w->mSuspensionDampingLimit = 0.0f;
+			w->mMaxSuspensionContactImpulse = FLT_MAX;
+			w->mSuspensionState.mDamping = 0.0f;
+			w->mSuspensionState.mDampingLimit = 0.0f;
+			w->mSuspensionState.mDampingForce = 0.0f;
 		}
 
 	CalculatePitchRollConstraintProperties(body_transform);
@@ -571,13 +610,25 @@ bool VehicleConstraint::SolveVelocityConstraint(float inDeltaTime)
 		{
 			Vec3 neg_contact_normal = -w->mContactNormal;
 
+			// Limit the total suspension impulse so that it cannot apply an excessive torque at the contact point.
+			// The remaining budget is shared between the spring and the hard stop.
+			float max_suspension_impulse = w->mMaxSuspensionContactImpulse;
+
 			// Suspension spring, note that it can only push and not pull
 			if (w->mSuspensionPart.IsActive())
-				impulse |= w->mSuspensionPart.SolveVelocityConstraint(*mBody, *w->mContactBody, neg_contact_normal, 0.0f, FLT_MAX);
+				impulse |= w->mSuspensionPart.SolveVelocityConstraint(*mBody, *w->mContactBody, neg_contact_normal, 0.0f, max_suspension_impulse);
+
+			float max_up_impulse = FLT_MAX;
+			if (max_suspension_impulse < FLT_MAX)
+				max_up_impulse = max(0.0f, max_suspension_impulse - max(0.0f, w->mSuspensionPart.GetTotalLambda()));
 
 			// When reaching the minimal suspension length only allow forces pushing the bodies away
 			if (w->mSuspensionMaxUpPart.IsActive())
-				impulse |= w->mSuspensionMaxUpPart.SolveVelocityConstraint(*mBody, *w->mContactBody, neg_contact_normal, 0.0f, FLT_MAX);
+				impulse |= w->mSuspensionMaxUpPart.SolveVelocityConstraint(*mBody, *w->mContactBody, neg_contact_normal, 0.0f, max_up_impulse);
+
+			// Keep the force in the per-step record up to date while the solver iterates
+			if (inDeltaTime > 0.0f)
+				w->mSuspensionState.mSuspensionForce = w->GetSuspensionLambda() / inDeltaTime;
 		}
 
 	// Solve the horizontal movement of the vehicle
@@ -686,6 +737,14 @@ void VehicleConstraint::RestoreState(StateRecorder &inStream)
 		inStream.Read(w->mContactLateral);
 		inStream.Read(w->mSuspensionLength);
 		w->mContactBody = nullptr; // No longer valid
+
+		// Reset derived suspension stability state, it will be rebuilt on the next step
+		w->mSuspensionState = WheelSuspensionState();
+		w->mSuspensionState.mSuspensionLength = w->mSuspensionLength;
+		w->mPreviousSuspensionLength = w->mSuspensionLength;
+		w->mPreviousSuspensionVelocity = 0.0f;
+		w->mOscillationMinLength = w->mOscillationMaxLength = w->mSuspensionLength;
+		w->mSuspensionSlowSteps = 0;
 
 		w->mSuspensionPart.RestoreState(inStream);
 		w->mSuspensionMaxUpPart.RestoreState(inStream);

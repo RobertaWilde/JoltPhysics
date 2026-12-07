@@ -6,6 +6,7 @@ Changes that make some state saved through SaveBinaryState from a prior version 
 
 ## Changes between v5.7.0 and latest
 
+* 20261208 - *SBS* - `WheelSettings` now serializes the suspension damping limit factor, the contact point torque impulse limit and the self-excitation detection settings. This changes the binary serialization format. (04c4de0a)
 * 20261130 - *SBS* - `EmptyShape` now saves its center of mass in `SaveBinaryState`. This changes the binary serialization format. (f24fbf6acd1be48a835c477e7ea336f72dc6f79e)
 
 ## Changes between v5.6.0 and v5.7.0
