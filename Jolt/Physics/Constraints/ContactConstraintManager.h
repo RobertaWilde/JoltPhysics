@@ -158,6 +158,12 @@ public:
 	/// Uses the read collision cache to determine if 2 bodies are in contact.
 	bool						WereBodiesInContact(const BodyID &inBody1ID, const BodyID &inBody2ID) const;
 
+	/// Collect all body IDs that had at least one contact manifold in the last finalized simulation
+	/// step (the read contact cache). Each contacting body appears once per body pair it belongs to,
+	/// so the output may contain duplicate IDs. Used by the collision LOD manager to refresh
+	/// per-body contact flags in a single O(number of contact pairs) pass.
+	void						GetContactingBodyIDs(Array<BodyID> &outBodyIDs) const;
+
 	/// Get the number of contact constraints that were found
 	uint32						GetNumConstraints() const											{ return min<uint32>(uint32(mNumConstraintsAndNextConstraintOffset.load(memory_order_relaxed)), mMaxConstraints); }
 
@@ -390,6 +396,10 @@ private:
 		void					GetAllManifoldsSorted(const CachedBodyPair &inBodyPair, Array<const MKeyValue *> &outAll) const;
 		void					GetAllCCDManifoldsSorted(Array<const MKeyValue *> &outAll) const;
 		void					ContactPointRemovedCallbacks(ContactListener *inListener);
+
+		/// Collect the body IDs of every body pair that has at least one cached manifold.
+		/// IDs may be duplicated when a body participates in multiple pairs.
+		void					GetContactingBodyIDs(Array<BodyID> &outBodyIDs) const;
 
 #ifdef JPH_ENABLE_ASSERTS
 		/// Get the amount of manifolds in the cache

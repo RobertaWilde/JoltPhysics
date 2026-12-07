@@ -1554,6 +1554,29 @@ bool ContactConstraintManager::WereBodiesInContact(const BodyID &inBody1ID, cons
 	return kv != nullptr && kv->GetValue().mFirstCachedManifold != ManifoldMap::cInvalidHandle;
 }
 
+void ContactConstraintManager::ManifoldCache::GetContactingBodyIDs(Array<BodyID> &outBodyIDs) const
+{
+	Array<const BPKeyValue *> all_pairs;
+	mCachedBodyPairs.GetAllKeyValues(all_pairs);
+
+	for (const BPKeyValue *kv : all_pairs)
+	{
+		// Pairs without a manifold are records indicating no collision (see WereBodiesInContact).
+		const CachedBodyPair &pair = kv->GetValue();
+		if (pair.mFirstCachedManifold != ManifoldMap::cInvalidHandle)
+		{
+			outBodyIDs.push_back(kv->GetKey().mBodyA);
+			outBodyIDs.push_back(kv->GetKey().mBodyB);
+		}
+	}
+}
+
+void ContactConstraintManager::GetContactingBodyIDs(Array<BodyID> &outBodyIDs) const
+{
+	const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
+	read_cache.GetContactingBodyIDs(outBodyIDs);
+}
+
 template <EMotionType Type1, EMotionType Type2>
 void ContactConstraintManager::sGetVelocities(const MotionProperties *inMotionProperties1, const MotionProperties *inMotionProperties2, Vec3 &outLinearVelocity1, Vec3 &outAngularVelocity1, Vec3 &outLinearVelocity2, Vec3 &outAngularVelocity2)
 {

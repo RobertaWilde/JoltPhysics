@@ -22,6 +22,7 @@ class TempAllocator;
 class PhysicsStepListener;
 class SoftBodyContactListener;
 class SimShapeFilter;
+class CollisionLODManager;
 
 /// The main class for the physics system. It contains all rigid bodies and simulates them.
 ///
@@ -123,6 +124,22 @@ public:
 	/// Interface that allows fine collision queries against first the broad phase and then the narrow phase.
 	const NarrowPhaseQuery &	GetNarrowPhaseQuery() const									{ return mNarrowPhaseQueryLocking; }
 	const NarrowPhaseQuery &	GetNarrowPhaseQueryNoLock() const							{ return mNarrowPhaseQueryNoLock; } ///< Version that does not lock the bodies, use with great care!
+
+	/// Access to the body manager (not protected by locks). Use only at a quiescent point such as
+	/// the start of Update() before bodies are locked, or from a CollisionLODManager evaluation.
+	BodyManager &				GetBodyManager()											{ return mBodyManager; }
+	const BodyManager &			GetBodyManager() const										{ return mBodyManager; }
+
+	/// Collect all BodyIDs that had at least one contact manifold in the last simulation step.
+	/// Used by the collision LOD manager for contact-aware switching. IDs may be duplicated.
+	void						GetContactingBodyIDs(Array<BodyID> &outBodyIDs) const		{ mContactManager.GetContactingBodyIDs(outBodyIDs); }
+
+	/// Attach a collision shape LOD manager. When set, PhysicsSystem::Update calls
+	/// CollisionLODManager::Update once at the start of the step (before the job graph and before
+	/// all bodies are locked), so the LOD table is evaluated every physics step. The system does
+	/// not take ownership; the manager must outlive the PhysicsSystem or be detached first.
+	void						SetCollisionLODManager(CollisionLODManager *inLODManager)	{ mCollisionLODManager = inLODManager; }
+	CollisionLODManager *		GetCollisionLODManager() const								{ return mCollisionLODManager; }
 
 	/// Add constraint to the world
 	void						AddConstraint(Constraint *inConstraint)						{ mConstraintManager.Add(&inConstraint, 1); }
@@ -362,6 +379,9 @@ private:
 
 	/// The shape filter that is used to filter out sub shapes during simulation
 	const SimShapeFilter *		mSimShapeFilter = nullptr;
+
+	/// Optional collision shape LOD manager evaluated once at the start of every Update
+	CollisionLODManager *		mCollisionLODManager = nullptr;
 
 	/// The collision function that is used to collide two shapes during simulation
 	SimCollideBodyVsBody		mSimCollideBodyVsBody = &sDefaultSimCollideBodyVsBody;
