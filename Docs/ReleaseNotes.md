@@ -10,6 +10,7 @@ For breaking API changes see [this document](https://github.com/jrouwe/JoltPhysi
 * Added a WebGPU implementation of `ComputeSystem` (`CreateComputeSystemWGPU`, enabled through the `JPH_USE_WGPU` CMake option when compiling with emscripten). Needs the Vulkan SDK to work. The application needs to be linked with `-sJSPI` or `-sASYNCIFY` because the `ComputeQueue` interface is blocking.
 * Added the `JPH_USE_WASM_THREADS` CMake option to compile the WASM build with multithreading support.
 * Added support for PowerPC VSX, the SIMD extension for PowerPC. It is used automatically on 64-bit PowerPC Little Endian.
+* Added `CharacterRestDetector`, an allocation-free rest determination component for character controllers. It separates gameplay intent from gravity/ground motion and returns an explainable rest decision, corrected velocity and bounded rest anchor.
 
 ### Bug fixes
 
@@ -32,6 +33,7 @@ For breaking API changes see [this document](https://github.com/jrouwe/JoltPhysi
 * `TaperedCapsuleShape::GetVolume` returned the volume of the bounding box of the shape. It now returns the exact volume.
 * Created workaround for GCC 16 bug that caused corrupted values for `Vec3::sUnitSphere` and `GetTrianglesContextVertexList::sCreateUnitSphereHelper`, see #2258.
 * `CapsuleShape`, `TaperedCapsuleShape` and `TaperedCylinderShape` lost their density and user data settings when the shapes reduced to a simpler shape (e.g. `CapsuleShape` to `SphereShape` because the height is zero).
+* `CharacterVirtual` slowly crept downhill when standing still on a walkable slope. `Update` now uses `CharacterRestDetector` to hold supported, non-moving characters at a bounded rest anchor; walking and jumping are unchanged.
 
 ## v5.7.0
 

@@ -6,6 +6,7 @@
 
 #include <Jolt/Physics/Character/CharacterBase.h>
 #include <Jolt/Physics/Character/CharacterID.h>
+#include <Jolt/Physics/Character/CharacterRestDetector.h>
 #include <Jolt/Physics/Body/MotionType.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
@@ -53,6 +54,14 @@ public:
 	uint								mMaxNumHits = 256;										///< Max num hits to collect in order to avoid excess of contact points collection
 	float								mHitReductionCosMaxAngle = 0.999f;						///< Cos(angle) where angle is the maximum angle between two hits contact normals that are allowed to be merged during hit reduction. Default is around 2.5 degrees. Set to -1 to turn off.
 	float								mPenetrationRecoverySpeed = 1.0f;						///< This value governs how fast a penetration will be resolved, 0 = nothing is resolved, 1 = everything in one update
+
+	/// Enables the built-in rest detector. When enabled, a supported character with no intentional
+	/// movement is held in place instead of slowly creeping down slopes. Walking, jumping and
+	/// external movement are unaffected.
+	bool								mEnableRestDetection = true;
+
+	/// Settings for the built-in rest detector. See CharacterRestDetector.
+	CharacterRestSettings				mRestSettings;
 
 	/// This character can optionally have an inner rigid body. This rigid body can be used to give the character presence in the world. When set it means that:
 	/// - Regular collision checks (e.g. NarrowPhaseQuery::CastRay) will collide with the rigid body (they cannot collide with CharacterVirtual since it is not added to the broad phase)
@@ -306,13 +315,13 @@ public:
 	RVec3								GetPosition() const										{ return mPosition; }
 
 	/// Set the position of the character
-	void								SetPosition(RVec3Arg inPosition)						{ mPosition = inPosition; UpdateInnerBodyTransform(); }
+	void								SetPosition(RVec3Arg inPosition)						{ mPosition = inPosition; UpdateInnerBodyTransform(); mRestState.Clear(); mLastRestResult = CharacterRestResult(); }
 
 	/// Get the rotation of the character
 	Quat								GetRotation() const										{ return mRotation; }
 
 	/// Set the rotation of the character
-	void								SetRotation(QuatArg inRotation)							{ mRotation = inRotation; UpdateInnerBodyTransform(); }
+	void								SetRotation(QuatArg inRotation)							{ mRotation = inRotation; UpdateInnerBodyTransform(); mRestState.Clear(); mLastRestResult = CharacterRestResult(); }
 
 	// Get the center of mass position of the shape
 	inline RVec3						GetCenterOfMassPosition() const							{ return mPosition + (mRotation * (mShapeOffset + mShape->GetCenterOfMass()) + mCharacterPadding * mUp); }
@@ -334,6 +343,24 @@ public:
 	/// This value governs how fast a penetration will be resolved, 0 = nothing is resolved, 1 = everything in one update
 	float								GetPenetrationRecoverySpeed() const						{ return mPenetrationRecoverySpeed; }
 	void								SetPenetrationRecoverySpeed(float inSpeed)				{ mPenetrationRecoverySpeed = inSpeed; }
+
+	/// Enable or disable the built-in rest detector. Disabling it clears any existing rest anchor.
+	void								SetRestDetectionEnabled(bool inEnabled)					{ mEnableRestDetection = inEnabled; if (!inEnabled) { mRestState.Clear(); mLastRestResult = CharacterRestResult(); } }
+	bool								IsRestDetectionEnabled() const							{ return mEnableRestDetection; }
+
+	/// Replace the rest detector settings. This clears the current rest anchor so the next update
+	/// re-evaluates the character with the new tolerances.
+	void								SetRestSettings(const CharacterRestSettings &inSettings) { mRestDetector.SetSettings(inSettings); mRestState.Clear(); mLastRestResult = CharacterRestResult(); }
+	const CharacterRestSettings &		GetRestSettings() const									{ return mRestDetector.GetSettings(); }
+
+	/// Result of the most recent rest determination performed by Update.
+	const CharacterRestResult &			GetLastRestResult() const								{ return mLastRestResult; }
+
+	/// Persistent rest state of this character. The state has a fixed size and never grows.
+	const CharacterRestState &			GetRestState() const									{ return mRestState; }
+
+	/// True when the last determination classified the character as resting.
+	bool								IsResting() const										{ return mLastRestResult.mIsResting; }
 
 	/// Set to indicate that extra effort should be made to try to remove ghost contacts (collisions with internal edges of a mesh). This is more expensive but makes bodies move smoother over a mesh with convex edges.
 	bool								GetEnhancedInternalEdgeRemoval() const					{ return mEnhancedInternalEdgeRemoval; }
@@ -725,6 +752,12 @@ private:
 
 	// Current linear velocity
 	Vec3								mLinearVelocity = Vec3::sZero();
+
+	// Rest detection
+	bool								mEnableRestDetection;
+	CharacterRestDetector				mRestDetector;
+	CharacterRestState					mRestState;
+	CharacterRestResult					mLastRestResult;
 
 	// List of contacts that were active in the last frame
 	ContactList							mActiveContacts;

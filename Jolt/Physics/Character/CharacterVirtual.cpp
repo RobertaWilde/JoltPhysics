@@ -131,9 +131,14 @@ CharacterVirtual::CharacterVirtual(const CharacterVirtualSettings *inSettings, R
 	mShapeOffset(inSettings->mShapeOffset),
 	mPosition(inPosition),
 	mRotation(inRotation),
+	mEnableRestDetection(inSettings->mEnableRestDetection),
+	mRestDetector(inSettings->mRestSettings),
 	mUserData(inUserData)
 {
 	JPH_ASSERT(!mID.IsInvalid());
+
+	// Initialize the diagnostic result with the current position until the first update runs.
+	mLastRestResult.mHoldPosition = inPosition;
 
 	// Copy settings
 	SetMaxStrength(inSettings->mMaxStrength);
@@ -1462,6 +1467,108 @@ void CharacterVirtual::Update(float inDeltaTime, Vec3Arg inGravity, const BroadP
 	// Remember delta time for checking if we're supported by the ground
 	mLastDeltaTime = inDeltaTime;
 
+	// Determine if the character is at rest before moving it. Ground velocity, gravity velocity and
+	// the explicit input velocity are separated so that gravity-only slope creep is classified as
+	// unintentional, while walking, stair stepping, jumping and external movement are not.
+	CharacterRestResult rest_result;
+	RVec3 old_position = mPosition;
+	bool has_penetrating_contact = false;
+	Vec3 user_velocity = Vec3::sZero();
+	float user_speed_sq = 0.0f;
+	if (mEnableRestDetection)
+	{
+		Vec3 gravity_velocity = inGravity * inDeltaTime;
+
+		for (const CharacterContact &c : mActiveContacts)
+			if (c.mHadCollision
+				&& !c.mWasDiscarded
+				&& c.mDistance < -mCollisionTolerance)
+			{
+				has_penetrating_contact = true;
+				break;
+			}
+
+		user_velocity = mLinearVelocity - mGroundVelocity - gravity_velocity;
+		user_speed_sq = user_velocity.LengthSq();
+
+		// Fast path for the overwhelmingly common case: the character was resting, the surface did
+		// not change and the controller still supplied exactly ground + gravity motion. Reuse the
+		// validated anchor instead of rebuilding and re-evaluating the full input every frame.
+		const CharacterRestSettings &rest_settings = mRestDetector.GetSettings();
+		bool continued_rest = false;
+		if (mLastRestResult.mIsResting
+			&& mRestState.mResting
+			&& mGroundState == EGroundState::OnGround
+			&& !has_penetrating_contact
+			&& mGroundBodyID == mRestState.mAnchorBodyID
+			&& mGroundNormal.Dot(mRestState.mAnchorGroundNormal) >= rest_settings.mGroundNormalContinuityCos)
+		{
+			Vec3 stationary_velocity = mGroundVelocity + gravity_velocity;
+			Vec3 deviation_velocity = mLinearVelocity - stationary_velocity;
+			if (deviation_velocity.LengthSq() <= Square(rest_settings.mVelocityTolerance))
+			{
+				RVec3 hold_position = mRestState.mAnchorPosition + RVec3(mGroundVelocity * inDeltaTime);
+				mRestState.mAnchorPosition = hold_position;
+				mRestState.mAnchorGroundVelocity = mGroundVelocity;
+				if (mRestState.mRestFrameCount != UINT32_MAX)
+					++mRestState.mRestFrameCount;
+				if (mRestState.mDecisionCount != UINT32_MAX)
+					++mRestState.mDecisionCount;
+
+				mLastRestResult.mDecision = ERestDecision::Resting;
+				mLastRestResult.mReason = ERestReason::RestingOnWalkableGround;
+				mLastRestResult.mIsResting = true;
+				mLastRestResult.mCorrectedVelocity = mGroundVelocity;
+				mLastRestResult.mCorrectedAngularVelocity = Vec3::sZero();
+				mLastRestResult.mHoldPosition = hold_position;
+				mLastRestResult.mResidualVelocity = Vec3::sZero();
+				mLastRestResult.mResidualSpeed = 0.0f;
+				mLastRestResult.mUserSpeed = 0.0f;
+				mLastRestResult.mImpulseSpeed = 0.0f;
+				mLastRestResult.mRestFrameCount = mRestState.mRestFrameCount;
+				rest_result = mLastRestResult;
+				mLinearVelocity = mGroundVelocity;
+				continued_rest = true;
+			}
+		}
+
+		if (!continued_rest)
+		{
+			CharacterRestInput input;
+			input.mLinearVelocity = mLinearVelocity;
+			input.mAngularVelocity = Vec3::sZero();
+			input.mGroundVelocity = mGroundVelocity;
+			input.mGravityVelocity = gravity_velocity;
+			input.mUserVelocity = user_velocity;
+			input.mExternalImpulse = Vec3::sZero();
+			input.mGroundNormal = mGroundNormal;
+			input.mUp = mUp;
+			input.mCosMaxSlopeAngle = mCosMaxSlopeAngle;
+			input.mPosition = mPosition;
+			input.mDeltaTime = inDeltaTime;
+			input.mMass = mMass;
+			input.mFriction = 1.0f; // Character controllers use implicit foot friction
+			input.mIsSupported = mGroundState == EGroundState::OnGround;
+			input.mHasPenetratingContact = has_penetrating_contact;
+			input.mGroundBodyID = mGroundBodyID;
+			input.mGroundSubShapeID = mGroundBodySubShapeID;
+
+			rest_result = mRestDetector.Detect(input, mRestState);
+			mLastRestResult = rest_result;
+		}
+
+		if (rest_result.mDecision == ERestDecision::Invalid)
+		{
+			// Keep non-finite velocities out of the movement solver.
+			mLinearVelocity = Vec3::sZero();
+		}
+		else if (rest_result.mIsResting)
+		{
+			// Hold velocity relative to the ground so moving platforms keep working.
+			mLinearVelocity = rest_result.mCorrectedVelocity;
+		}
+	}
+
 	// Slide the shape through the world
 	MoveShape(mPosition, mLinearVelocity, inDeltaTime, &mActiveContacts, inBroadPhaseLayerFilter, inObjectLayerFilter, inBodyFilter, inShapeFilter, inAllocator
 	#ifdef JPH_DEBUG_RENDERER
@@ -1471,6 +1578,72 @@ void CharacterVirtual::Update(float inDeltaTime, Vec3Arg inGravity, const BroadP
 
 	// Determine the object that we're standing on
 	UpdateSupportingContact(false, inAllocator);
+
+	// First support detection: if the character moved only by a tiny amount tangentially to the
+	// surface, it was already resting on the slope and the small gravity projection was incidental.
+	// A real fall moves along the normal and is not snapped; penetration recovery is excluded above.
+	if (mEnableRestDetection
+		&& !rest_result.mIsResting
+		&& rest_result.mDecision != ERestDecision::Invalid
+		&& !has_penetrating_contact
+		&& mGroundState == EGroundState::OnGround
+		&& mGroundVelocity.LengthSq() <= Square(mRestDetector.GetSettings().mVelocityTolerance)
+		&& user_speed_sq <= Square(mRestDetector.GetSettings().mVelocityTolerance))
+	{
+		Vec3 displacement = Vec3(mPosition - old_position);
+		if (displacement.LengthSq() <= Square(mRestDetector.GetSettings().mMaxAnchorDeviation)
+			&& abs(mGroundNormal.Dot(displacement)) <= 1.0e-4f)
+		{
+			mRestState.mResting = true;
+			mRestState.mAnchorValid = true;
+			mRestState.mAnchorPosition = old_position;
+			mRestState.mAnchorGroundVelocity = mGroundVelocity;
+			mRestState.mAnchorGroundNormal = mGroundNormal;
+			mRestState.mAnchorBodyID = mGroundBodyID;
+			mRestState.mAnchorSubShapeID = mGroundBodySubShapeID;
+			mRestState.mRestFrameCount = 1;
+			if (mRestState.mDecisionCount != UINT32_MAX)
+				++mRestState.mDecisionCount;
+
+			mPosition = old_position;
+			mLinearVelocity = mGroundVelocity;
+
+			rest_result = mLastRestResult;
+			rest_result.mDecision = ERestDecision::Resting;
+			rest_result.mReason = ERestReason::RestingOnWalkableGround;
+			rest_result.mIsResting = true;
+			rest_result.mCorrectedVelocity = mGroundVelocity;
+			rest_result.mCorrectedAngularVelocity = Vec3::sZero();
+			rest_result.mHoldPosition = old_position;
+			rest_result.mRestFrameCount = mRestState.mRestFrameCount;
+			mLastRestResult = rest_result;
+		}
+	}
+
+	// If the rest anchor is still valid, remove solver drift by holding the character at the anchor.
+	// The deviation is bounded: a large correction (teleport, moving ground, newly appearing geometry)
+	// breaks the rest state instead of fighting the collision solver.
+	if (rest_result.mIsResting)
+	{
+		const CharacterRestSettings &rest_settings = mRestDetector.GetSettings();
+		bool same_surface = mGroundState == EGroundState::OnGround
+			&& mGroundBodyID == mRestState.mAnchorBodyID
+			&& mGroundNormal.Dot(mRestState.mAnchorGroundNormal) >= rest_settings.mGroundNormalContinuityCos;
+		Vec3 deviation = Vec3(mPosition - rest_result.mHoldPosition);
+		if (same_surface && deviation.LengthSq() <= Square(rest_settings.mMaxAnchorDeviation))
+		{
+			mPosition = rest_result.mHoldPosition;
+		}
+		else
+		{
+			ERestReason reason = same_surface? ERestReason::AnchorDeviation : ERestReason::GroundChanged;
+			mRestDetector.Reset(mRestState);
+			mLastRestResult.mDecision = ERestDecision::Moving;
+			mLastRestResult.mReason = reason;
+			mLastRestResult.mIsResting = false;
+			mLastRestResult.mHoldPosition = mPosition;
+		}
+	}
 
 	// Ensure that the rigid body ends up at the new position
 	UpdateInnerBodyTransform();
@@ -1961,6 +2134,8 @@ void CharacterVirtual::SaveState(StateRecorder &inStream) const
 	for (const CharacterContact &c : mActiveContacts)
 		if (c.mHadCollision)
 			c.SaveState(inStream);
+
+	mRestState.SaveState(inStream);
 }
 
 void CharacterVirtual::RestoreState(StateRecorder &inStream)
@@ -1984,6 +2159,18 @@ void CharacterVirtual::RestoreState(StateRecorder &inStream)
 	mActiveContacts.resize(num_contacts);
 	for (CharacterContact &c : mActiveContacts)
 		c.RestoreState(inStream);
+
+	mRestState.RestoreState(inStream);
+	mLastRestResult = CharacterRestResult();
+	if (mRestState.mResting)
+	{
+		mLastRestResult.mDecision = ERestDecision::Resting;
+		mLastRestResult.mReason = ERestReason::RestingOnWalkableGround;
+		mLastRestResult.mIsResting = true;
+		mLastRestResult.mCorrectedVelocity = mRestState.mAnchorGroundVelocity;
+		mLastRestResult.mHoldPosition = mRestState.mAnchorPosition;
+		mLastRestResult.mRestFrameCount = mRestState.mRestFrameCount;
+	}
 }
 
 CharacterVirtualSettings CharacterVirtual::GetCharacterVirtualSettings() const
@@ -2008,6 +2195,8 @@ CharacterVirtualSettings CharacterVirtual::GetCharacterVirtualSettings() const
 	settings.mMaxNumHits = mMaxNumHits;
 	settings.mHitReductionCosMaxAngle = mHitReductionCosMaxAngle;
 	settings.mPenetrationRecoverySpeed = mPenetrationRecoverySpeed;
+	settings.mEnableRestDetection = mEnableRestDetection;
+	settings.mRestSettings = mRestDetector.GetSettings();
 	BodyLockRead lock(mSystem->GetBodyLockInterface(), mInnerBodyID);
 	if (lock.Succeeded())
 	{
