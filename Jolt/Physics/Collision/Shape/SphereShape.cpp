@@ -32,6 +32,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(SphereShapeSettings)
 
 ShapeSettings::ShapeResult SphereShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new SphereShape(*this, mCachedResult);
 	return mCachedResult;

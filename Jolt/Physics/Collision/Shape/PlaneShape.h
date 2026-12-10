@@ -26,6 +26,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult				Create() const override;
+	virtual EShapeSubType			GetSubType() const override							{ return EShapeSubType::Plane; }
 
 	Plane							mPlane;														///< Plane that describes the shape. The negative half space is considered solid.
 

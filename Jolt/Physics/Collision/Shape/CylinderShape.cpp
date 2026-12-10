@@ -82,6 +82,7 @@ static const StaticArray<Vec3, 96> sUnitCylinderTriangles = []() {
 
 ShapeSettings::ShapeResult CylinderShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new CylinderShape(*this, mCachedResult);
 	return mCachedResult;

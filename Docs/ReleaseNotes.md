@@ -10,6 +10,7 @@ For breaking API changes see [this document](https://github.com/jrouwe/JoltPhysi
 * Added a WebGPU implementation of `ComputeSystem` (`CreateComputeSystemWGPU`, enabled through the `JPH_USE_WGPU` CMake option when compiling with emscripten). Needs the Vulkan SDK to work. The application needs to be linked with `-sJSPI` or `-sASYNCIFY` because the `ComputeQueue` interface is blocking.
 * Added the `JPH_USE_WASM_THREADS` CMake option to compile the WASM build with multithreading support.
 * Added support for PowerPC VSX, the SIMD extension for PowerPC. It is used automatically on 64-bit PowerPC Little Endian.
+* Added `ShapeDescriptorValidator` (also exposed through `PhysicsSystem::ValidateShapeSettings` / `PhysicsSystem::ValidateShape`). It validates shape descriptors and runtime shapes using a fixed depth and node budget, rejects non-finite values, zero/negative dimensions, extreme aspect ratios and malformed serialized hierarchies, and is safe to call concurrently.
 
 ### Bug fixes
 
@@ -33,6 +34,7 @@ For breaking API changes see [this document](https://github.com/jrouwe/JoltPhysi
 * Created workaround for GCC 16 bug that caused corrupted values for `Vec3::sUnitSphere` and `GetTrianglesContextVertexList::sCreateUnitSphereHelper`, see #2258.
 * `CapsuleShape`, `TaperedCapsuleShape` and `TaperedCylinderShape` lost their density and user data settings when the shapes reduced to a simpler shape (e.g. `CapsuleShape` to `SphereShape` because the height is zero).
 * Fixed a tangent ray reporting two hits on a sphere when collecting back faces.
+* Shape creation and body allocation now reject malformed shape descriptors before constructing or attaching a body. Binary shape restoration now validates shape type IDs, child counts, material counts, hierarchy depth, node budget and cyclic references before returning a shape.
 
 ## v5.7.0
 

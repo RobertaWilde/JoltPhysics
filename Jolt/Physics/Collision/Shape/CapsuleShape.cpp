@@ -53,6 +53,7 @@ static const StaticArray<Vec3, 192> sCapsuleBottomTriangles = []() {
 
 ShapeSettings::ShapeResult CapsuleShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 	{
 		Ref<Shape> shape;

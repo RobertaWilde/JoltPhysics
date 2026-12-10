@@ -42,6 +42,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(TriangleShapeSettings)
 
 ShapeSettings::ShapeResult TriangleShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new TriangleShape(*this, mCachedResult);
 	return mCachedResult;

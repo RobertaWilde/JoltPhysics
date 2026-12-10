@@ -36,6 +36,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult				Create() const override;
+	virtual EShapeSubType			GetSubType() const override							{ return EShapeSubType::Mesh; }
 
 	/// Vertices belonging to mIndexedTriangles
 	VertexList						mTriangleVertices;
@@ -98,6 +99,9 @@ public:
 
 	// See Shape::GetSubShapeIDBitsRecursive
 	virtual uint					GetSubShapeIDBitsRecursive() const override;
+
+	// See Shape::IsValid
+	virtual bool					IsValid(const char *&outError) const override;
 
 	// See Shape::GetInnerRadius
 	virtual float					GetInnerRadius() const override								{ return 0.0f; }

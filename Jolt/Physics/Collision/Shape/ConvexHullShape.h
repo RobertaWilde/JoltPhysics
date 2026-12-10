@@ -29,6 +29,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult		Create() const override;
+	virtual EShapeSubType	GetSubType() const override							{ return EShapeSubType::ConvexHull; }
 
 	Array<Vec3>				mPoints;															///< Points to create the hull from. Note that these points don't need to be the vertices of the convex hull, they can contain interior points or points on faces/edges.
 	float					mMaxConvexRadius = 0.0f;											///< Convex radius as supplied by the constructor. Note that during hull creation the convex radius can be made smaller if the value is too big for the hull.

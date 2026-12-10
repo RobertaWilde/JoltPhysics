@@ -29,6 +29,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult				Create() const override;
+	virtual EShapeSubType			GetSubType() const override							{ return EShapeSubType::Scaled; }
 
 	Vec3							mScale = Vec3(1, 1, 1);
 };

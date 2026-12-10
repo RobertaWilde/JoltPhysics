@@ -185,9 +185,19 @@ BodyManager::BodyStats BodyManager::GetBodyStats() const
 
 Body *BodyManager::AllocateBody(const BodyCreationSettings &inBodyCreationSettings) const
 {
+	// Resolve and validate the shape once before allocating a body. ConvertShapeSettings returns an error when
+	// the descriptor is malformed, in which case no observable body should be created.
+	BodyCreationSettings settings = inBodyCreationSettings;
+	Shape::ShapeResult shape_result = settings.ConvertShapeSettings();
+	if (shape_result.HasError())
+	{
+		Trace("Error: %s", shape_result.GetError().c_str());
+		return nullptr;
+	}
+
 	// Fill in basic properties
 	Body *body;
-	if (inBodyCreationSettings.HasMassProperties())
+	if (settings.HasMassProperties())
 	{
 		BodyWithMotionProperties *bmp = new BodyWithMotionProperties;
 		body = bmp;
@@ -198,7 +208,7 @@ Body *BodyManager::AllocateBody(const BodyCreationSettings &inBodyCreationSettin
 		body = new Body;
 	}
 	body->mBodyType = EBodyType::RigidBody;
-	body->ApplyBodyCreationSettings(inBodyCreationSettings, *mBroadPhaseLayerInterface);
+	body->ApplyBodyCreationSettings(settings, *mBroadPhaseLayerInterface);
 
 	return body;
 }

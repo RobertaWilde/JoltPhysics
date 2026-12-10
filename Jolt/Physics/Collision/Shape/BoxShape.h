@@ -24,6 +24,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult		Create() const override;
+	virtual EShapeSubType	GetSubType() const override							{ return EShapeSubType::Box; }
 
 	Vec3					mHalfExtent = Vec3::sZero();								///< Half the size of the box (including convex radius)
 	float					mConvexRadius = 0.0f;

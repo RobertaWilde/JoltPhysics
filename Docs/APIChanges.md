@@ -7,6 +7,7 @@ Changes that make some state saved through SaveBinaryState from a prior version 
 ## Changes between v5.7.0 and latest
 
 * 20261130 - *SBS* - `EmptyShape` now saves its center of mass in `SaveBinaryState`. This changes the binary serialization format. (f24fbf6acd1be48a835c477e7ea336f72dc6f79e)
+* 20261210 - Added `ShapeSettings::GetSubType` and `Shape::IsValid` virtual functions. Custom shape and shape settings implementations can use the defaults, but can override them to participate in `ShapeDescriptorValidator`. `ShapeSettings` now contains a cache mutex, so its size and layout changed. (local change)
 
 ## Changes between v5.6.0 and v5.7.0
 

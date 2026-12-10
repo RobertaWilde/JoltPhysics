@@ -102,6 +102,7 @@ HeightFieldShapeSettings::HeightFieldShapeSettings(const float *inSamples, Vec3A
 
 ShapeSettings::ShapeResult HeightFieldShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new HeightFieldShape(*this, mCachedResult);
 	return mCachedResult;
@@ -1592,6 +1593,45 @@ AABox HeightFieldShape::GetLocalBounds() const
 		Vec3 bmax = mOffset + mScale * Vec3(float(mSampleCount - 1), float(mMaxSample), float(mSampleCount - 1));
 		return AABox(bmin, bmax);
 	}
+}
+
+bool HeightFieldShape::IsValid(const char *&outError) const
+{
+	if (mSampleCount == 0 || mBlockSize < 2 || mBlockSize > 8 || mBitsPerSample < 1 || mBitsPerSample > HeightFieldShapeConstants::cMaxBitsPerSample)
+	{
+		outError = "Height field has invalid sample configuration";
+		return false;
+	}
+
+	if (!isfinite(mOffset.GetX()) || !isfinite(mOffset.GetY()) || !isfinite(mOffset.GetZ())
+		|| !isfinite(mScale.GetX()) || !isfinite(mScale.GetY()) || !isfinite(mScale.GetZ())
+		|| mScale.GetX() <= 0.0f || mScale.GetZ() <= 0.0f)
+	{
+		outError = "Height field contains invalid scale or offset";
+		return false;
+	}
+
+	if (mMaterials.size() > 256 || mNumBitsPerMaterialIndex > 8)
+	{
+		outError = "Height field contains invalid material data";
+		return false;
+	}
+
+	if (mHeightSamplesSize != 0)
+	{
+		uint64 required_height_samples_size = (uint64(mSampleCount) * mSampleCount * mBitsPerSample + 7) / 8 + 2;
+		uint64 required_active_edges_size = (uint64(mSampleCount - 1) * (mSampleCount - 1) * 3 + 7) / 8 + 1;
+		if (mRangeBlocks == nullptr || mHeightSamples == nullptr || mActiveEdges == nullptr
+			|| mHeightSamplesSize < required_height_samples_size
+			|| mActiveEdgesSize < required_active_edges_size)
+		{
+			outError = "Height field buffers are truncated";
+			return false;
+		}
+	}
+
+	outError = nullptr;
+	return true;
 }
 
 #ifdef JPH_DEBUG_RENDERER

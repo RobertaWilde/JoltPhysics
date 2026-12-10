@@ -5,8 +5,11 @@
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/Collision/Shape/ShapeDescriptorValidator.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/CompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Collision/PhysicsMaterial.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -85,16 +88,30 @@ Shape::ShapeResult Shape::sRestoreFromBinaryState(StreamIn &inStream)
 	ShapeResult result;
 
 	// Read the type of the shape
-	EShapeSubType shape_sub_type;
-	inStream.Read(shape_sub_type);
+	uint8 shape_sub_type_value;
+	inStream.Read(shape_sub_type_value);
 	if (inStream.IsEOF() || inStream.IsFailed())
 	{
 		result.SetError("Failed to read type id");
 		return result;
 	}
 
+	// Never index the shape registry with data that came from the stream
+	if (shape_sub_type_value >= NumSubShapeTypes)
+	{
+		result.SetError("Invalid shape type id");
+		return result;
+	}
+	EShapeSubType shape_sub_type = static_cast<EShapeSubType>(shape_sub_type_value);
+
 	// Construct and read the data of the shape
-	Ref<Shape> shape = ShapeFunctions::sGet(shape_sub_type).mConstruct();
+	ShapeFunctions &functions = ShapeFunctions::sGet(shape_sub_type);
+	if (functions.mConstruct == nullptr)
+	{
+		result.SetError("Shape type is not registered");
+		return result;
+	}
+	Ref<Shape> shape = functions.mConstruct();
 	shape->RestoreBinaryState(inStream);
 	if (inStream.IsEOF() || inStream.IsFailed())
 	{
@@ -105,6 +122,206 @@ Shape::ShapeResult Shape::sRestoreFromBinaryState(StreamIn &inStream)
 	result.Set(shape);
 	return result;
 }
+
+namespace {
+
+static constexpr uint cMaxRestoreNodes = ShapeDescriptorValidator::cMaxNodes;
+static constexpr uint cMaxRestoreChildren = ShapeDescriptorValidator::cMaxNodes;
+
+static uint sGetExpectedSubShapeCount(const Shape &inShape)
+{
+	switch (inShape.GetType())
+	{
+	case EShapeType::Compound:
+		return static_cast<const CompoundShape &>(inShape).GetNumSubShapes();
+
+	case EShapeType::Decorated:
+		return 1;
+
+	case EShapeType::User1:
+	case EShapeType::User2:
+	case EShapeType::User3:
+	case EShapeType::User4:
+		return ~uint(0);
+
+	default:
+		return 0;
+	}
+}
+
+static bool sIsMaterialCountValid(EShapeSubType inSubType, uint inNumMaterials)
+{
+	switch (inSubType)
+	{
+	case EShapeSubType::Sphere:
+	case EShapeSubType::Box:
+	case EShapeSubType::Triangle:
+	case EShapeSubType::Capsule:
+	case EShapeSubType::TaperedCapsule:
+	case EShapeSubType::Cylinder:
+	case EShapeSubType::ConvexHull:
+	case EShapeSubType::TaperedCylinder:
+	case EShapeSubType::Plane:
+		return inNumMaterials == 1;
+
+	case EShapeSubType::Mesh:
+	case EShapeSubType::HeightField:
+		return true;
+
+	case EShapeSubType::User1:
+	case EShapeSubType::User2:
+	case EShapeSubType::User3:
+	case EShapeSubType::User4:
+	case EShapeSubType::User5:
+	case EShapeSubType::User6:
+	case EShapeSubType::User7:
+	case EShapeSubType::User8:
+	case EShapeSubType::UserConvex1:
+	case EShapeSubType::UserConvex2:
+	case EShapeSubType::UserConvex3:
+	case EShapeSubType::UserConvex4:
+	case EShapeSubType::UserConvex5:
+	case EShapeSubType::UserConvex6:
+	case EShapeSubType::UserConvex7:
+	case EShapeSubType::UserConvex8:
+		return true;
+
+	default:
+		return inNumMaterials == 0;
+	}
+}
+
+static Shape::ShapeResult sRestoreWithChildrenInternal(StreamIn &inStream, Shape::IDToShapeMap &ioShapeMap, Shape::IDToMaterialMap &ioMaterialMap, uint inDepth, uint &ioNodes, uint32 *ioShapeStack)
+{
+	Shape::ShapeResult result;
+
+	if (inDepth > ShapeDescriptorValidator::cMaxDepth)
+	{
+		result.SetError("Shape hierarchy is too deep");
+		return result;
+	}
+
+	// Read ID of this shape
+	uint32 shape_id;
+	inStream.Read(shape_id);
+	if (inStream.IsEOF() || inStream.IsFailed())
+	{
+		result.SetError("Failed to read shape id");
+		return result;
+	}
+
+	// Check nullptr shape
+	if (shape_id == ~uint32(0))
+	{
+		result.Set(nullptr);
+		return result;
+	}
+
+	// A reference to one of our parents would create a cycle and can make later recursive walks overflow
+	for (uint i = 0; i < inDepth; ++i)
+		if (ioShapeStack[i] == shape_id)
+		{
+			result.SetError("Cyclic shape hierarchy");
+			return result;
+		}
+
+	// Check if we already read this shape
+	if (shape_id < ioShapeMap.size())
+	{
+		result.Set(ioShapeMap[shape_id]);
+		return result;
+	}
+
+	// The serialized ID must be the next ID, otherwise the child arrays cannot be mapped deterministically
+	if (shape_id != ioShapeMap.size())
+	{
+		result.SetError("Invalid shape id");
+		return result;
+	}
+
+	if (ioNodes >= cMaxRestoreNodes)
+	{
+		result.SetError("Shape hierarchy exceeds the restore budget");
+		return result;
+	}
+	++ioNodes;
+
+	// Read the shape
+	result = Shape::sRestoreFromBinaryState(inStream);
+	if (result.HasError())
+		return result;
+	if (result.Get() == nullptr)
+	{
+		result.SetError("Failed to restore shape");
+		return result;
+	}
+	ioShapeMap.push_back(result.Get());
+	ioShapeStack[inDepth] = shape_id;
+
+	// Read the sub shapes
+	uint32 len;
+	inStream.Read(len);
+	if (inStream.IsEOF() || inStream.IsFailed())
+	{
+		result.SetError("Failed to read stream");
+		return result;
+	}
+	if (len > cMaxRestoreChildren)
+	{
+		result.SetError("Too many sub shapes");
+		return result;
+	}
+
+	uint expected_len = sGetExpectedSubShapeCount(*result.Get());
+	if (expected_len != ~uint(0) && len != expected_len)
+	{
+		result.SetError("Sub shape count does not match shape type");
+		return result;
+	}
+
+	ShapeList sub_shapes;
+	sub_shapes.reserve(len);
+	for (uint32 i = 0; i < len; ++i)
+	{
+		Shape::ShapeResult sub_shape_result = sRestoreWithChildrenInternal(inStream, ioShapeMap, ioMaterialMap, inDepth + 1, ioNodes, ioShapeStack);
+		if (sub_shape_result.HasError())
+			return sub_shape_result;
+		if (sub_shape_result.Get() == nullptr)
+		{
+			result.SetError("Null sub shape");
+			return result;
+		}
+		sub_shapes.push_back(sub_shape_result.Get());
+	}
+	result.Get()->RestoreSubShapeState(sub_shapes.data(), (uint)sub_shapes.size());
+
+	// Read the materials
+	Result mlresult = StreamUtils::RestoreObjectArray<PhysicsMaterialList>(inStream, ioMaterialMap);
+	if (mlresult.HasError())
+	{
+		result.SetError(mlresult.GetError());
+		return result;
+	}
+	const PhysicsMaterialList &materials = mlresult.Get();
+	if (!sIsMaterialCountValid(result.Get()->GetSubType(), (uint)materials.size()))
+	{
+		result.SetError("Material count does not match shape type");
+		return result;
+	}
+	result.Get()->RestoreMaterialState(materials.data(), (uint)materials.size());
+
+	// Catch malformed cached values before the shape is returned to the physics system
+	ShapeValidationResult validation = ShapeDescriptorValidator::Validate(*result.Get(), ShapeValidationMode::Physics);
+	if (validation.HasError())
+	{
+		result.SetError(validation.GetError());
+		return result;
+	}
+
+	return result;
+}
+
+} // namespace
 
 void Shape::SaveWithChildren(StreamOut &inStream, ShapeToIDMap &ioShapeMap, MaterialToIDMap &ioMaterialMap) const
 {
@@ -145,68 +362,9 @@ void Shape::SaveWithChildren(StreamOut &inStream, ShapeToIDMap &ioShapeMap, Mate
 
 Shape::ShapeResult Shape::sRestoreWithChildren(StreamIn &inStream, IDToShapeMap &ioShapeMap, IDToMaterialMap &ioMaterialMap)
 {
-	ShapeResult result;
-
-	// Read ID of this shape
-	uint32 shape_id;
-	inStream.Read(shape_id);
-	if (inStream.IsEOF() || inStream.IsFailed())
-	{
-		result.SetError("Failed to read shape id");
-		return result;
-	}
-
-	// Check nullptr shape
-	if (shape_id == ~uint32(0))
-	{
-		result.Set(nullptr);
-		return result;
-	}
-
-	// Check if we already read this shape
-	if (shape_id < ioShapeMap.size())
-	{
-		result.Set(ioShapeMap[shape_id]);
-		return result;
-	}
-
-	// Read the shape
-	result = sRestoreFromBinaryState(inStream);
-	if (result.HasError())
-		return result;
-	JPH_ASSERT(ioShapeMap.size() == shape_id); // Assert that this is the next ID in the map
-	ioShapeMap.push_back(result.Get());
-
-	// Read the sub shapes
-	uint32 len;
-	inStream.Read(len);
-	if (inStream.IsEOF() || inStream.IsFailed())
-	{
-		result.SetError("Failed to read stream");
-		return result;
-	}
-	ShapeList sub_shapes;
-	sub_shapes.reserve(len);
-	for (size_t i = 0; i < len; ++i)
-	{
-		ShapeResult sub_shape_result = sRestoreWithChildren(inStream, ioShapeMap, ioMaterialMap);
-		if (sub_shape_result.HasError())
-			return sub_shape_result;
-		sub_shapes.push_back(sub_shape_result.Get());
-	}
-	result.Get()->RestoreSubShapeState(sub_shapes.data(), (uint)sub_shapes.size());
-
-	// Read the materials
-	Result mlresult = StreamUtils::RestoreObjectArray<PhysicsMaterialList>(inStream, ioMaterialMap);
-	if (mlresult.HasError())
-	{
-		result.SetError(mlresult.GetError());
-		return result;
-	}
-	const PhysicsMaterialList &materials = mlresult.Get();
-	result.Get()->RestoreMaterialState(materials.data(), (uint)materials.size());
-
-	return result;
+	uint32 shape_stack[ShapeDescriptorValidator::cMaxDepth + 1];
+	uint nodes = 0;
+	return sRestoreWithChildrenInternal(inStream, ioShapeMap, ioMaterialMap, 0, nodes, shape_stack);
 }
 
 Shape::Stats Shape::GetStatsRecursive(VisitedShapes &ioVisitedShapes) const

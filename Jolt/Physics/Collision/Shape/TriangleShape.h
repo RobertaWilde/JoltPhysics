@@ -23,6 +23,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult		Create() const override;
+	virtual EShapeSubType	GetSubType() const override							{ return EShapeSubType::Triangle; }
 
 	Vec3					mV1;
 	Vec3					mV2;

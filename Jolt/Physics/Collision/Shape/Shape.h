@@ -16,6 +16,7 @@
 #include <Jolt/Core/UnorderedSetFwd.h>
 #include <Jolt/Core/ObjectToIDMap.h>
 #include <Jolt/ObjectStream/SerializableObject.h>
+#include <Jolt/Core/Mutex.h>
 
 JPH_NAMESPACE_BEGIN
 
@@ -149,18 +150,67 @@ class JPH_EXPORT ShapeSettings : public SerializableObject, public RefTarget<Sha
 public:
 	using ShapeResult = Result<Ref<Shape>>;
 
+	/// Constructors. The cached result mutex is never copied; the cached shape reference is copied/moved under lock.
+									ShapeSettings() = default;
+									ShapeSettings(const ShapeSettings &inRHS) :
+		SerializableObject(inRHS),
+		RefTarget<ShapeSettings>(inRHS),
+		mUserData(inRHS.mUserData)
+	{
+		lock_guard lock(inRHS.mCachedResultMutex);
+		mCachedResult = inRHS.mCachedResult;
+	}
+									ShapeSettings(ShapeSettings &&ioRHS) noexcept :
+		SerializableObject(static_cast<SerializableObject &&>(ioRHS)),
+		RefTarget<ShapeSettings>(static_cast<RefTarget<ShapeSettings> &&>(ioRHS)),
+		mUserData(ioRHS.mUserData)
+	{
+		lock_guard lock(ioRHS.mCachedResultMutex);
+		mCachedResult = std::move(ioRHS.mCachedResult);
+	}
+
+	ShapeSettings &				operator = (const ShapeSettings &inRHS)
+	{
+		if (this != &inRHS)
+		{
+			mUserData = inRHS.mUserData;
+			std::scoped_lock lock(mCachedResultMutex, inRHS.mCachedResultMutex);
+			mCachedResult = inRHS.mCachedResult;
+		}
+		return *this;
+	}
+
+	ShapeSettings &				operator = (ShapeSettings &&ioRHS) noexcept
+	{
+		if (this != &ioRHS)
+		{
+			mUserData = ioRHS.mUserData;
+			std::scoped_lock lock(mCachedResultMutex, ioRHS.mCachedResultMutex);
+			mCachedResult = std::move(ioRHS.mCachedResult);
+		}
+		return *this;
+	}
+
 	/// Create a shape according to the settings specified by this object.
 	virtual ShapeResult				Create() const = 0;
 
 	/// When creating a shape, the result is cached so that calling Create() again will return the same shape.
 	/// If you make changes to the ShapeSettings you need to call this function to clear the cached result to allow Create() to build a new shape.
-	void							ClearCachedResult()													{ mCachedResult.Clear(); }
+	void							ClearCachedResult()
+	{
+		lock_guard lock(mCachedResultMutex);
+		mCachedResult.Clear();
+	}
 
 	/// User data (to be used freely by the application)
 	uint64							mUserData = 0;
 
+	/// Get the shape sub type that this settings object creates. User defined settings can leave this at the default value.
+	virtual EShapeSubType			GetSubType() const													{ return EShapeSubType::User1; }
+
 protected:
 	mutable ShapeResult				mCachedResult;
+	mutable Mutex					mCachedResultMutex;
 };
 
 /// Function table for functions on shapes
@@ -214,6 +264,10 @@ public:
 
 	/// Get the max number of sub shape ID bits that are needed to be able to address any leaf shape in this shape. Used mainly for checking that it is smaller or equal than SubShapeID::MaxBits.
 	virtual uint					GetSubShapeIDBitsRecursive() const = 0;
+
+	/// Validate internal state that is not exposed through the regular Shape interface. Used by shape restoration
+	/// and by ShapeDescriptorValidator to reject malformed cooked data before it enters the simulation.
+	virtual bool					IsValid(const char *&outError) const									{ outError = nullptr; return true; }
 
 	/// Get world space bounds including convex radius.
 	/// This shape is scaled by inScale in local space first.

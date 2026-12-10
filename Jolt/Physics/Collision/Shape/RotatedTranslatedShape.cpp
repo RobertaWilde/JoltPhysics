@@ -25,6 +25,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(RotatedTranslatedShapeSettings)
 
 ShapeSettings::ShapeResult RotatedTranslatedShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new RotatedTranslatedShape(*this, mCachedResult);
 	return mCachedResult;

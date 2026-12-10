@@ -27,6 +27,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult				Create() const override;
+	virtual EShapeSubType			GetSubType() const override							{ return EShapeSubType::OffsetCenterOfMass; }
 
 	Vec3							mOffset;												///< Offset to be applied to the center of mass of the child shape
 };

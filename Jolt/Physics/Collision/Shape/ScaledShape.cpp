@@ -25,6 +25,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(ScaledShapeSettings)
 
 ShapeSettings::ShapeResult ScaledShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new ScaledShape(*this, mCachedResult);
 	return mCachedResult;

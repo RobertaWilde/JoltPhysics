@@ -30,6 +30,8 @@ void BodyInterface::ActivateBodyInternal(Body &ioBody) const
 Body *BodyInterface::CreateBody(const BodyCreationSettings &inSettings)
 {
 	Body *body = mBodyManager->AllocateBody(inSettings);
+	if (body == nullptr)
+		return nullptr;
 	if (!mBodyManager->AddBody(body))
 	{
 		mBodyManager->FreeBody(body);
@@ -52,6 +54,8 @@ Body *BodyInterface::CreateSoftBody(const SoftBodyCreationSettings &inSettings)
 Body *BodyInterface::CreateBodyWithID(const BodyID &inBodyID, const BodyCreationSettings &inSettings)
 {
 	Body *body = mBodyManager->AllocateBody(inSettings);
+	if (body == nullptr)
+		return nullptr;
 	if (!mBodyManager->AddBodyWithCustomID(body, inBodyID))
 	{
 		mBodyManager->FreeBody(body);

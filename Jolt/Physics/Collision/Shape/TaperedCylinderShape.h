@@ -24,6 +24,7 @@ public:
 	/// Create a shape according to the settings specified by this object.
 	/// Note that this will return a CylinderShape if top and bottom radii are equal.
 	virtual ShapeResult		Create() const override;
+	virtual EShapeSubType	GetSubType() const override							{ return EShapeSubType::TaperedCylinder; }
 
 	float					mHalfHeight = 0.0f;
 	float					mTopRadius = 0.0f;

@@ -24,6 +24,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(EmptyShapeSettings)
 
 ShapeSettings::ShapeResult EmptyShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new EmptyShape(*this, mCachedResult);
 	return mCachedResult;

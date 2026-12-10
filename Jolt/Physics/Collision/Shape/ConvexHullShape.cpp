@@ -34,6 +34,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(ConvexHullShapeSettings)
 
 ShapeSettings::ShapeResult ConvexHullShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new ConvexHullShape(*this, mCachedResult);
 	return mCachedResult;

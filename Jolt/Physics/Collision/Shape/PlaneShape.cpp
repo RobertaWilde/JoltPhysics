@@ -37,6 +37,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(PlaneShapeSettings)
 
 ShapeSettings::ShapeResult PlaneShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new PlaneShape(*this, mCachedResult);
 	return mCachedResult;

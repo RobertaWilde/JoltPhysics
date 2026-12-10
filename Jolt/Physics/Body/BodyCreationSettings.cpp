@@ -9,6 +9,7 @@
 #include <Jolt/Core/StreamIn.h>
 #include <Jolt/Core/StreamOut.h>
 #include <Jolt/Core/StreamUtils.h>
+#include <Jolt/Physics/Collision/Shape/ShapeDescriptorValidator.h>
 
 JPH_NAMESPACE_BEGIN
 
@@ -150,8 +151,15 @@ Shape::ShapeResult BodyCreationSettings::ConvertShapeSettings()
 	// If we already have a shape, return it
 	if (mShapePtr != nullptr)
 	{
-		mShape = nullptr;
+		ShapeValidationResult validation = ShapeDescriptorValidator::Validate(*mShapePtr, ShapeValidationMode::Physics);
+		if (validation.HasError())
+		{
+			Shape::ShapeResult result;
+			result.SetError(validation.GetError());
+			return result;
+		}
 
+		mShape = nullptr;
 		Shape::ShapeResult result;
 		result.Set(const_cast<Shape *>(mShapePtr.GetPtr()));
 		return result;
@@ -162,6 +170,16 @@ Shape::ShapeResult BodyCreationSettings::ConvertShapeSettings()
 	{
 		Shape::ShapeResult result;
 		result.SetError("No shape present!");
+		return result;
+	}
+
+	// Validate the descriptor before constructing runtime data. This prevents malformed serialized data or
+	// non-finite parameters from reaching the collision system.
+	ShapeValidationResult validation = ShapeDescriptorValidator::Validate(*mShape, ShapeValidationMode::Physics);
+	if (validation.HasError())
+	{
+		Shape::ShapeResult result;
+		result.SetError(validation.GetError());
 		return result;
 	}
 

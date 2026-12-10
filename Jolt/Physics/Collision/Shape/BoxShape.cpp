@@ -47,6 +47,7 @@ static const Vec3 sUnitBoxTriangles[] = {
 
 ShapeSettings::ShapeResult BoxShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new BoxShape(*this, mCachedResult);
 	return mCachedResult;

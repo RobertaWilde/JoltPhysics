@@ -28,6 +28,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult				Create() const override;
+	virtual EShapeSubType			GetSubType() const override							{ return EShapeSubType::RotatedTranslated; }
 
 	Vec3							mPosition;												///< Position of the sub shape
 	Quat							mRotation;												///< Rotation of the sub shape

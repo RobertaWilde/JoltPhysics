@@ -15,6 +15,10 @@ JPH_NAMESPACE_BEGIN
 
 namespace StreamUtils {
 
+/// Hard limit for object arrays restored from external data. This keeps a corrupted or malicious stream from
+/// triggering an unbounded allocation before the restored object can be validated.
+static constexpr uint32 cMaxObjectArrayElements = 1 << 20;
+
 // Restore a single object by reading the hash of the type, constructing it and then calling the restore function
 template <class Type>
 Result<Ref<Type>>	RestoreObject(StreamIn &inStream, void (Type::*inRestoreBinaryStateFunction)(StreamIn &))
@@ -99,7 +103,12 @@ Result<Ref<Type>>	RestoreObjectReference(StreamIn &inStream, IDToObjectMap<Type>
 	}
 
 	// Check if it already exists
-	if (id >= ioIDToObjectMap.size())
+	if (id > ioIDToObjectMap.size())
+	{
+		result.SetError("Invalid object id");
+		return result;
+	}
+	else if (id == ioIDToObjectMap.size())
 	{
 		// New object, restore it
 		result = Type::sRestoreFromBinaryState(inStream);
@@ -138,6 +147,11 @@ Result<ArrayType>	RestoreObjectArray(StreamIn &inStream, IDToObjectMap<ValueType
 	if (inStream.IsEOF() || inStream.IsFailed())
 	{
 		result.SetError("Failed to read stream");
+		return result;
+	}
+	if (len > cMaxObjectArrayElements)
+	{
+		result.SetError("Object array exceeds the restore limit");
 		return result;
 	}
 

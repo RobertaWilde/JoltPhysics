@@ -37,6 +37,7 @@ bool TaperedCapsuleShapeSettings::IsSphere() const
 
 ShapeSettings::ShapeResult TaperedCapsuleShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 	{
 		Ref<Shape> shape;

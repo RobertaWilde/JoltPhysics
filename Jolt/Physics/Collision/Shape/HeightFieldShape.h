@@ -57,6 +57,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult				Create() const override;
+	virtual EShapeSubType			GetSubType() const override							{ return EShapeSubType::HeightField; }
 
 	/// Determine the minimal and maximal value of mHeightSamples (will ignore cNoCollisionValue)
 	/// @param outMinValue The minimal value of mHeightSamples or FLT_MAX if no samples have collision
@@ -142,6 +143,9 @@ public:
 
 	// See Shape::GetSubShapeIDBitsRecursive
 	virtual uint					GetSubShapeIDBitsRecursive() const override	{ return GetSubShapeIDBits(); }
+
+	// See Shape::IsValid
+	virtual bool					IsValid(const char *&outError) const override;
 
 	// See Shape::GetInnerRadius
 	virtual float					GetInnerRadius() const override				{ return 0.0f; }

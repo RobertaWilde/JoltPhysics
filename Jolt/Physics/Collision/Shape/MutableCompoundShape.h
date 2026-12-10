@@ -18,6 +18,7 @@ class JPH_EXPORT MutableCompoundShapeSettings final : public CompoundShapeSettin
 public:
 	// See: ShapeSettings
 	virtual ShapeResult				Create() const override;
+	virtual EShapeSubType			GetSubType() const override							{ return EShapeSubType::MutableCompound; }
 };
 
 /// A compound shape, sub shapes can be rotated and translated.

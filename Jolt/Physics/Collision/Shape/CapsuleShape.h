@@ -29,6 +29,7 @@ public:
 	/// Create a shape according to the settings specified by this object.
 	/// Note when mHalfHeightOfCylinder is 0, this will create a SphereShape instead of a CapsuleShape.
 	virtual ShapeResult		Create() const override;
+	virtual EShapeSubType	GetSubType() const override							{ return EShapeSubType::Capsule; }
 
 	float					mRadius = 0.0f;
 	float					mHalfHeightOfCylinder = 0.0f;

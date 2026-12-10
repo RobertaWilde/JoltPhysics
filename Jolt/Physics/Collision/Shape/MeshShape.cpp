@@ -115,6 +115,7 @@ void MeshShapeSettings::Sanitize()
 
 ShapeSettings::ShapeResult MeshShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new MeshShape(*this, mCachedResult);
 	return mCachedResult;
@@ -470,6 +471,31 @@ AABox MeshShape::GetLocalBounds() const
 {
 	const NodeCodec::Header *header = sGetNodeHeader(mTree);
 	return AABox(Vec3::sLoadFloat3Unsafe(header->mRootBoundsMin), Vec3::sLoadFloat3Unsafe(header->mRootBoundsMax));
+}
+
+bool MeshShape::IsValid(const char *&outError) const
+{
+	if (mTree.size() < NodeCodec::HeaderSize + TriangleCodec::TriangleHeaderSize)
+	{
+		outError = "Mesh tree is truncated";
+		return false;
+	}
+
+	const NodeCodec::Header *header = sGetNodeHeader(mTree);
+	Vec3 bounds_min = Vec3::sLoadFloat3Unsafe(header->mRootBoundsMin);
+	Vec3 bounds_max = Vec3::sLoadFloat3Unsafe(header->mRootBoundsMax);
+	if (!isfinite(bounds_min.GetX()) || !isfinite(bounds_min.GetY()) || !isfinite(bounds_min.GetZ())
+		|| !isfinite(bounds_max.GetX()) || !isfinite(bounds_max.GetY()) || !isfinite(bounds_max.GetZ())
+		|| bounds_min.GetX() > bounds_max.GetX()
+		|| bounds_min.GetY() > bounds_max.GetY()
+		|| bounds_min.GetZ() > bounds_max.GetZ())
+	{
+		outError = "Mesh tree contains invalid bounds";
+		return false;
+	}
+
+	outError = nullptr;
+	return true;
 }
 
 uint MeshShape::GetSubShapeIDBitsRecursive() const

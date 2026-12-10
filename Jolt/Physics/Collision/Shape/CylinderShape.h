@@ -24,6 +24,7 @@ public:
 
 	// See: ShapeSettings
 	virtual ShapeResult		Create() const override;
+	virtual EShapeSubType	GetSubType() const override							{ return EShapeSubType::Cylinder; }
 
 	float					mHalfHeight = 0.0f;
 	float					mRadius = 0.0f;

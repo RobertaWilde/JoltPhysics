@@ -24,6 +24,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(OffsetCenterOfMassShapeSettings)
 
 ShapeSettings::ShapeResult OffsetCenterOfMassShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new OffsetCenterOfMassShape(*this, mCachedResult);
 	return mCachedResult;

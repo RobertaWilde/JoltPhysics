@@ -13,6 +13,7 @@
 #include <Jolt/Physics/LargeIslandSplitter.h>
 #include <Jolt/Physics/PhysicsUpdateContext.h>
 #include <Jolt/Physics/PhysicsSettings.h>
+#include <Jolt/Physics/Collision/Shape/ShapeDescriptorValidator.h>
 
 JPH_NAMESPACE_BEGIN
 
@@ -47,6 +48,12 @@ public:
 	/// Note you should really use a lower value, using this value will cost a lot of memory!
 	/// On a 32 bit platform, you'll run out of memory way before you reach this limit.
 	static constexpr uint		cMaxContactConstraintsLimit = ContactConstraintManager::cMaxContactConstraintsLimit;
+
+	/// Validate a shape descriptor or runtime shape before handing it to the simulation.
+	static ShapeValidationResult sValidateShapeSettings(const ShapeSettings &inSettings, ShapeValidationMode inMode = ShapeValidationMode::Strict)	{ return ShapeDescriptorValidator::Validate(inSettings, inMode); }
+	static ShapeValidationResult ValidateShapeSettings(const ShapeSettings &inSettings, ShapeValidationMode inMode = ShapeValidationMode::Strict)		{ return ShapeDescriptorValidator::Validate(inSettings, inMode); }
+	static ShapeValidationResult sValidateShape(const Shape &inShape, ShapeValidationMode inMode = ShapeValidationMode::Strict)					{ return ShapeDescriptorValidator::Validate(inShape, inMode); }
+	static ShapeValidationResult ValidateShape(const Shape &inShape, ShapeValidationMode inMode = ShapeValidationMode::Strict)						{ return ShapeDescriptorValidator::Validate(inShape, inMode); }
 
 	/// Initialize the system.
 	/// @param inMaxBodies Maximum number of bodies to support.

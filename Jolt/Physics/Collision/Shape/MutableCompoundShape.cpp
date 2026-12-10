@@ -20,6 +20,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(MutableCompoundShapeSettings)
 
 ShapeSettings::ShapeResult MutableCompoundShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	// Build a mutable compound shape
 	if (mCachedResult.IsEmpty())
 		Ref<Shape> shape = new MutableCompoundShape(*this, mCachedResult);

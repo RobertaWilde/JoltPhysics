@@ -44,6 +44,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(TaperedCylinderShapeSettings)
 
 ShapeSettings::ShapeResult TaperedCylinderShapeSettings::Create() const
 {
+	lock_guard lock(mCachedResultMutex);
 	if (mCachedResult.IsEmpty())
 	{
 		Ref<Shape> shape;

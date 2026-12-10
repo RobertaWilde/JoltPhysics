@@ -19,6 +19,7 @@ public:
 	explicit				EmptyShapeSettings(Vec3Arg inCenterOfMass) : mCenterOfMass(inCenterOfMass) { }
 
 	ShapeResult				Create() const override;
+	EShapeSubType			GetSubType() const override								{ return EShapeSubType::Empty; }
 
 	Vec3					mCenterOfMass = Vec3::sZero();									///< Determines the center of mass for this shape
 };
