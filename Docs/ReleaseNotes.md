@@ -10,6 +10,7 @@ For breaking API changes see [this document](https://github.com/jrouwe/JoltPhysi
 * Added a WebGPU implementation of `ComputeSystem` (`CreateComputeSystemWGPU`, enabled through the `JPH_USE_WGPU` CMake option when compiling with emscripten). Needs the Vulkan SDK to work. The application needs to be linked with `-sJSPI` or `-sASYNCIFY` because the `ComputeQueue` interface is blocking.
 * Added the `JPH_USE_WASM_THREADS` CMake option to compile the WASM build with multithreading support.
 * Added support for PowerPC VSX, the SIMD extension for PowerPC. It is used automatically on 64-bit PowerPC Little Endian.
+* Added `CombatEventPipeline`, a thread-safe settlement and ordered event commit component for hit, damage-number, death and effect events. It applies authoritative health and death transitions before committing presentation events, preserves per-resolution order under concurrent calls and queue ingestion, and verifies event order against the final target state.
 
 ### Bug fixes
 

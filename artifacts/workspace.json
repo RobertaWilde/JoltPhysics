@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid80350",
+  "B": "/home/dev/feedback/uid80350",
+  "sha": "29a82796f7e789e6d5ef1995d22103592f3ec4f8",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "jrouwe",
+    "repo": "joltphysics",
+    "sha": "29a82796f7e789e6d5ef1995d22103592f3ec4f8"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "JoltPhysics",
+    "cloneUrl": "https://github.com/RobertaWilde/JoltPhysics.git"
+  },
+  "at": "2026-12-10T19:37:20.921Z"
+}
