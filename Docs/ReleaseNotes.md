@@ -11,6 +11,8 @@ For breaking API changes see [this document](https://github.com/jrouwe/JoltPhysi
 * Added the `JPH_USE_WASM_THREADS` CMake option to compile the WASM build with multithreading support.
 * Added support for PowerPC VSX, the SIMD extension for PowerPC. It is used automatically on 64-bit PowerPC Little Endian.
 * `GaussianElimination` now uses Gaussian elimination with partial pivoting and back substitution instead of Gauss-Jordan elimination with full pivoting.
+* Added `FixedTimestepUpdater`, a fixed time step accumulator that drives the physics at a constant frequency from a variable render frame rate. It caps the number of steps per frame to stay within a CPU budget, sanitizes non finite or huge frame delta times and exposes an interpolation alpha so render poses can be interpolated between physics states.
+* Added `InterpolatedTransform`, which stores the previous and current physics transform of a body or character and produces an interpolated render transform using the alpha from `FixedTimestepUpdater`, removing high frame rate jitter.
 
 ### Bug fixes
 

@@ -58,6 +58,8 @@ set(UNIT_TESTS_SRC_FILES
 	${UNIT_TESTS_ROOT}/Physics/ConvexVsTrianglesTest.cpp
 	${UNIT_TESTS_ROOT}/Physics/DistanceConstraintTests.cpp
 	${UNIT_TESTS_ROOT}/Physics/EstimateCollisionResponseTest.cpp
+	${UNIT_TESTS_ROOT}/Physics/FixedTimestepUpdaterTests.cpp
+	${UNIT_TESTS_ROOT}/Physics/FrameRateIndependenceTests.cpp
 	${UNIT_TESTS_ROOT}/Physics/HairTests.cpp
 	${UNIT_TESTS_ROOT}/Physics/HeightFieldShapeTests.cpp
 	${UNIT_TESTS_ROOT}/Physics/HingeConstraintTests.cpp

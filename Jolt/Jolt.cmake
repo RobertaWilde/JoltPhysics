@@ -368,6 +368,8 @@ set(JOLT_PHYSICS_SRC_FILES
 	${JOLT_PHYSICS_ROOT}/Physics/Constraints/TwoBodyConstraint.h
 	${JOLT_PHYSICS_ROOT}/Physics/DeterminismLog.cpp
 	${JOLT_PHYSICS_ROOT}/Physics/DeterminismLog.h
+	${JOLT_PHYSICS_ROOT}/Physics/FixedTimestepUpdater.h
+	${JOLT_PHYSICS_ROOT}/Physics/InterpolatedTransform.h
 	${JOLT_PHYSICS_ROOT}/Physics/EActivation.h
 	${JOLT_PHYSICS_ROOT}/Physics/EPhysicsUpdateError.h
 	${JOLT_PHYSICS_ROOT}/Physics/Hair/Hair.cpp
